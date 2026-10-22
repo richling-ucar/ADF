@@ -75,6 +75,15 @@ diag_basic_info:
     #(usually "case_vs_obs_XXX" or "case_vs_baseline_XXX").
     create_html: true
 
+    #Which website to build (assumed "classic" if missing):
+    #  classic -> the original multi-page website.
+    #  modern  -> one page with a variable sidebar, thumbnail gallery and grid,
+    #             a full-screen viewer and side-by-side/swipe/blink comparison.
+    #             It also writes a "thumbs/" folder of small JPEG copies of the plots
+    #             (made with Pillow, using "num_procs" processes).
+    #Both are static files, so either can be copied to a web server as-is.
+    website_style: classic
+
     #Location of observational datasets:
     #Note: this only matters if "compare_obs" is true and the path
     #isn't specified in the variable defaults file.

@@ -228,6 +228,26 @@ class AdfWeb(AdfObs):
         """Return the "create_html" logical to user if requested."""
         return self.get_basic_info("create_html")
 
+    @property
+    def website_style(self):
+        """
+        Return which website to build: "classic" (default) or "modern".
+
+        "modern" is the single-page site with thumbnails, a full-screen
+        viewer and side-by-side comparison (see :mod:`adf_web_app`).
+        """
+        style = self.get_basic_info("website_style")
+        if not style:
+            return "classic"
+        style = str(style).strip().lower()
+        if style not in ("classic", "modern"):
+            print(
+                f"WARNING: unknown 'website_style: {style}', expected 'classic'"
+                " or 'modern'. Building the classic website."
+            )
+            return "classic"
+        return style
+
     #########
     def _write_run_info_to_web(self, run_info, config_file, active_env):
         """
@@ -485,6 +505,11 @@ class AdfWeb(AdfObs):
         Generate webpages to display diagnostic results.
         """
 
+        if self.website_style == "modern":
+            self._create_modern_website()
+            return
+        # End if
+
         # import needed standard modules:
         import shutil
         from collections import OrderedDict
@@ -686,22 +711,7 @@ class AdfWeb(AdfObs):
                 # Extract plot_type:
                 ptype = web_data.plot_type
 
-                # Check if category has been provided for this web data:
-                if web_data.category:
-                    # If so, then just use directly:
-                    category = web_data.category
-                else:
-
-                    # Check if variable in defaults dictionary:
-                    if web_data.name in var_defaults_dict:
-                        # If so, then extract category from dictionary:
-                        category = var_defaults_dict[web_data.name].get(
-                            "category", "No category yet"
-                        )
-                    else:
-                        category = "No category yet"
-                    # End if
-                # End if
+                category = self._web_category(web_data, var_defaults_dict)
 
                 # Initialize Ordered Dictionary for plot type:
                 if ptype not in mean_html_info:
@@ -1009,6 +1019,176 @@ class AdfWeb(AdfObs):
         # End if
 
         # Notify user that script has finishedd:
+        print("  ...Webpages have been generated successfully.")
+
+    #########
+
+    @staticmethod
+    def _web_category(web_data, var_defaults_dict):
+        """
+        Return the website category for a plot.
+
+        Uses the category passed to :meth:`add_website_data`, then the
+        variable defaults file, then "No category yet".
+        """
+        if web_data.category:
+            return web_data.category
+        if web_data.name in var_defaults_dict:
+            return var_defaults_dict[web_data.name].get("category", "No category yet")
+        return "No category yet"
+
+    def _create_modern_website(self):
+        """
+        Generate the single-page website ("website_style: modern").
+
+        Every case website gets ``index.html``, ``app/`` (the viewer and
+        its manifest), ``assets/`` (full-size plots, as in the classic
+        site) and ``thumbs/``.  A multi-case run also gets a main website
+        that holds every case and the multi-case plots in one viewer.
+        """
+        import shutil  # pylint: disable=import-outside-toplevel
+
+        import adf_web_app  # pylint: disable=import-outside-toplevel
+
+        print("\n  Generating Diagnostics webpages (modern website)...")
+
+        case_names = self.get_cam_info("cam_case_name", required=True)
+        syears = self.climo_yrs["syears"]
+        eyears = self.climo_yrs["eyears"]
+        if self.compare_obs:
+            base = {"name": "Obs", "years": ""}
+        else:
+            base = {
+                "name": self.get_baseline_info("cam_case_name", required=True),
+                "years": f"{self.climo_yrs['syear_baseline']} - "
+                f"{self.climo_yrs['eyear_baseline']}",
+            }
+        # End if
+
+        def new_run(site):
+            if site == "multi-case":
+                test = {"name": "All cases", "years": ""}
+                order = self.__plot_type_multi
+            elif site in case_names:
+                idx = case_names.index(site)
+                test = {"name": site, "years": f"{syears[idx]} - {eyears[idx]}"}
+                order = self.__plot_type_order
+            else:  # baseline case
+                test = dict(base)
+                order = self.__plot_type_order
+            return {
+                "id": site,
+                "label": test["name"],
+                "test": test,
+                "base": base,
+                "ptypes": [p for p in order if p != "Tables"],
+                "plots": [],
+                "tables": [],
+                "run_info": "",
+            }
+
+        # The baseline's website directory is the first case's, so anything
+        # registered under the baseline belongs to that case's site:
+        def site_of(case):
+            website_dir = self.__case_web_paths[case]["website_dir"]
+            for name, paths in self.__case_web_paths.items():
+                if paths["website_dir"] == website_dir:
+                    return name
+            return case
+
+        runs = {}
+        thumb_jobs = []
+        var_defaults_dict = self.variable_defaults
+        for web_data in self.__website_data:
+            if web_data.data_frame:
+                site = "multi-case" if self.num_cases > 1 else site_of(web_data.case)
+                run = runs.setdefault(site, new_run(site))
+                run["tables"].append(
+                    adf_web_app.table_entry(web_data.name, web_data.data)
+                )
+                continue
+            # End if
+            site = site_of(web_data.case)
+            run = runs.setdefault(site, new_run(site))
+            paths = self.__case_web_paths[web_data.case]
+            paths["assets_dir"].mkdir(parents=True, exist_ok=True)
+            shutil.copy(web_data.data, web_data.asset_path)
+            thumb = adf_web_app.thumb_relpath(web_data.asset_path.name)
+            thumb_jobs.append((web_data.asset_path, Path(paths["website_dir"]) / thumb))
+            if web_data.plot_type not in run["ptypes"]:
+                run["ptypes"].append(web_data.plot_type)
+            run["plots"].append(
+                {
+                    "ptype": web_data.plot_type,
+                    "category": self._web_category(web_data, var_defaults_dict),
+                    "var": web_data.name,
+                    "season": web_data.season or "plot",
+                    "img": adf_web_app.relpath(
+                        web_data.asset_path, paths["website_dir"]
+                    ),
+                    "thumb": thumb,
+                }
+            )
+        # End for
+
+        failed = adf_web_app.make_thumbnails(thumb_jobs, self.num_procs)
+        if failed:
+            print(
+                f"  WARNING: {len(failed)} thumbnail(s) could not be made;"
+                " the website shows the full-size plot instead."
+            )
+            self.debug_log("Thumbnails not made for:\n  " + "\n  ".join(failed))
+        # End if
+
+        # Run info (config, conda env, git) as written by __init__:
+        run_info_name = getattr(self, "run_info", "")
+        for site, run in runs.items():
+            md_file = Path(self.__case_web_paths[site]["website_dir"]) / run_info_name
+            if run_info_name and md_file.is_file():
+                with open(md_file, "r", encoding="utf-8") as mdfile:
+                    run["run_info"] = markdown.markdown(mdfile.read())
+            # End if
+        # End for
+
+        links = [{"name": n, "url": u} for n, u in self.external_package_links.items()]
+        links += [
+            {"name": "CESM", "url": "https://www.cesm.ucar.edu"},
+            {"name": "ADF on GitHub", "url": "https://github.com/NCAR/ADF"},
+            {"name": "Contact", "url": "https://github.com/NCAR/ADF/discussions"},
+        ]
+
+        def manifest(run_list):
+            return {
+                "title": "CAM Diagnostics",
+                "seasons": ["ANN", "DJF", "MAM", "JJA", "SON"],
+                "links": links,
+                "runs": run_list,
+            }
+
+        # One website per case (and one for multi-case plots):
+        for site, run in runs.items():
+            website_dir = self.__case_web_paths[site]["website_dir"]
+            adf_web_app.write_app(website_dir, manifest([run]))
+        # End for
+
+        # Multi-case: one main website holding every case.  Each case's
+        # website is copied into a sub-directory, as in the classic site:
+        if self.num_cases > 1:
+            main_dir = Path(self.__case_web_paths["multi-case"]["website_dir"])
+            main_runs = [runs["multi-case"]] if "multi-case" in runs else []
+            for site, run in runs.items():
+                if site == "multi-case":
+                    continue
+                shutil.copytree(
+                    self.__case_web_paths[site]["website_dir"],
+                    main_dir / site,
+                    dirs_exist_ok=True,
+                )
+                main_runs.append(adf_web_app.prefix_run(run, site))
+            # End for
+            adf_web_app.write_app(main_dir, manifest(main_runs))
+        # End if
+
         print("  ...Webpages have been generated successfully.")
 
 
