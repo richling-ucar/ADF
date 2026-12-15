@@ -6,7 +6,8 @@ in ``assets/`` and, in its HTML pages, the plot type, category, variable
 and season of each one.  This module reads that back, so the modern site
 can be made for old runs without re-running the ADF or having the model
 data.  It only needs the Python standard library (plus Pillow for
-thumbnails, see :mod:`adf_web_app`).
+thumbnails, see :mod:`adf_web_app`, and PyYAML to link vector plots to
+their components).
 
 Used by the ``run_adf_web.py`` command-line tool.
 """
@@ -19,6 +20,9 @@ from pathlib import Path
 import adf_web_app
 
 SEASONS = ["ANN", "DJF", "MAM", "JJA", "SON"]
+
+#: Variable defaults read for the related-plot mapping when none is given.
+DEFAULTS_FILE = Path(__file__).parent / "adf_variable_defaults.yaml"
 
 #: Name the classic home page is kept under once the modern one replaces it.
 CLASSIC_INDEX = "index_classic.html"
@@ -157,7 +161,8 @@ def read_plots(website_dir, ptypes):
     website_dir : pathlib.Path
         Classic website directory.
     ptypes : list of str
-        Plot types to read (``html_img/mean_diag_<ptype>.html``).
+        Plot types to read (``html_img/mean_diag_<ptype>.html``, or
+        ``multi_case_mean_diag_<ptype>.html`` in a multi-case main website).
 
     Returns
     -------
@@ -175,7 +180,9 @@ def read_plots(website_dir, ptypes):
         return cache[name]
 
     for ptype in ptypes:
-        top = page(f"mean_diag_{ptype}.html")
+        top = page(f"mean_diag_{ptype}.html") or page(
+            f"multi_case_mean_diag_{ptype}.html"
+        )
         if top is None:
             continue
         category = "No category yet"
@@ -217,8 +224,9 @@ def plots_from_assets(website_dir):
     """
     Fallback when the classic pages are missing: read ``assets/`` file names.
 
-    ADF names plots ``<var>_<season>_<ptype>_<ext>.png``; names that do not
-    fit that pattern are listed under the "Other" plot type.
+    ADF names plots ``<var>_<season>_<ptype>_<ext>.png``, with
+    ``_multi_plot`` added for multi-case plots; names that do not fit that
+    pattern are listed under the "Other" plot type.
 
     Parameters
     ----------
@@ -232,7 +240,7 @@ def plots_from_assets(website_dir):
     """
     plots = []
     for path in sorted((website_dir / "assets").glob("*.png")):
-        parts = path.stem.split("_")
+        parts = path.stem.removesuffix("_multi_plot").split("_")
         idx = next((i for i, p in enumerate(parts) if p in SEASONS), None)
         if idx and idx + 1 < len(parts):
             var, season = "_".join(parts[:idx]), parts[idx]
@@ -310,8 +318,20 @@ def read_site(website_dir, run_id=None):
             for p in (website_dir / "html_img").glob("mean_diag_*.html")
         )
     plots = read_plots(website_dir, ptypes) if ptypes else []
-    if not plots:
-        plots = plots_from_assets(website_dir)
+    # Images no page links (e.g. multi-case TaylorDiag plots) are added from
+    # their file names; with no pages at all, every plot comes from there.
+    # Classic ADF also copies the multi-case plots into the first case's
+    # assets/; those belong to the multi-case site only.
+    linked = {p["path"] for p in plots}
+    multi_site = not plots or any(
+        (website_dir / "html_img").glob("multi_case_mean_diag_*.html")
+    )
+    plots += [
+        p
+        for p in plots_from_assets(website_dir)
+        if p["path"] not in linked
+        and (multi_site or not p["path"].stem.endswith("_multi_plot"))
+    ]
     for plot in plots:
         if plot["ptype"] not in ptypes:
             ptypes.append(plot["ptype"])
@@ -340,8 +360,15 @@ def case_sites(website_dir):
     Returns
     -------
     list of pathlib.Path
-        Sub-directories that are themselves websites, in the order the
-        multi-case home page links them; empty for a single-case site.
+        Case websites, in the order the multi-case home page links them;
+        empty for a single-case site.
+
+    Notes
+    -----
+    The home page links each case as ``<case>/index.html``.  Some ADF
+    versions copy each case website into ``main_website/<case>/``; others
+    leave it beside ``main_website`` as ``diag-plot/<case>/website/``.
+    Both layouts are found.
     """
     index = website_dir / CLASSIC_INDEX
     if not index.is_file():
@@ -356,13 +383,121 @@ def case_sites(website_dir):
             # those are read from the main website itself
             if sub.name == "multi-case" or sub == website_dir.resolve():
                 continue
-            if (sub / "html_img").is_dir():
-                if sub not in found:
-                    found.append(sub)
+            if not (sub / "html_img").is_dir():
+                # case website left beside main_website, not copied into it
+                sub = (website_dir.parent / sub.name / "website").resolve()
+            if (sub / "html_img").is_dir() and sub not in found:
+                found.append(sub)
     return found
 
 
-def build(website_dir, num_procs=1, thumbnails=True, log=print):
+def read_related(defaults_file=None, log=print):
+    """
+    Return the related-plot mapping from a variable-defaults file.
+
+    Parameters
+    ----------
+    defaults_file : str or pathlib.Path, optional
+        YAML variable-defaults file; defaults to :data:`DEFAULTS_FILE`.
+    log : callable, optional
+        Where warnings go.
+
+    Returns
+    -------
+    dict
+        See :func:`adf_web_app.related_from_defaults`; empty if the file
+        or PyYAML is missing, in which case the site is still built.
+    """
+    defaults_file = Path(defaults_file or DEFAULTS_FILE)
+    try:
+        import yaml  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        log("  WARNING: PyYAML not installed; vector plots are not linked.")
+        return {}
+    try:
+        with open(defaults_file, "r", encoding="utf-8") as dfil:
+            var_defaults = yaml.safe_load(dfil)
+    except (OSError, yaml.YAMLError) as err:
+        log(f"  WARNING: could not read {defaults_file}: {err}")
+        return {}
+    return adf_web_app.related_from_defaults(var_defaults)
+
+
+def config_file_of(website_dir):
+    """
+    Return the config file path an ADF run recorded in its run info, or None.
+
+    Parameters
+    ----------
+    website_dir : pathlib.Path
+        Website directory holding ``ADF_run_info_*.md``.
+
+    Returns
+    -------
+    pathlib.Path or None
+        The "Config file used" path, which may no longer exist.
+    """
+    mtch = re.search(
+        r"Config file used.*?>\s*([^<>]+?\.ya?ml)\s*<",
+        read_run_info(Path(website_dir)),
+        re.DOTALL,
+    )
+    return Path(mtch.group(1).strip()) if mtch else None
+
+
+def read_fave_plots(website_dir, config_file=None, log=print):
+    """
+    Return the favourite-plots list for a rebuilt website.
+
+    Parameters
+    ----------
+    website_dir : pathlib.Path
+        Website directory, used to find the run's config file when
+        ``config_file`` is not given.
+    config_file : str or pathlib.Path, optional
+        ADF config file whose ``diag_basic_info: fave_plots`` to use.
+    log : callable, optional
+        Where messages go.
+
+    Returns
+    -------
+    list of dict
+        See :func:`adf_web_app.fave_spec`; empty when there is no config
+        file, no PyYAML or no ``fave_plots`` setting.
+    """
+    path = Path(config_file) if config_file else config_file_of(website_dir)
+    if path is None or not path.is_file():
+        if config_file:
+            log(f"  WARNING: config file {config_file} not found; no Top plots.")
+        return []
+    try:
+        import yaml  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        log("  WARNING: PyYAML not installed; fave_plots not read.")
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as cfil:
+            config = yaml.safe_load(cfil) or {}
+    except (OSError, yaml.YAMLError) as err:
+        log(f"  WARNING: could not read {path}: {err}")
+        return []
+    basic = config.get("diag_basic_info") or {}
+    fave, problems = adf_web_app.fave_spec(basic.get("fave_plots"))
+    for problem in problems:
+        log(f"  WARNING: fave_plots: {problem}; skipped.")
+    if fave:
+        log(f"  fave_plots from {path}")
+    return fave
+
+
+def build(
+    website_dir,
+    num_procs=1,
+    thumbnails=True,
+    log=print,
+    defaults_file=None,
+    config_file=None,
+):
     """
     Write the modern website into an existing classic website directory.
 
@@ -379,6 +514,12 @@ def build(website_dir, num_procs=1, thumbnails=True, log=print):
         Make thumbnails (otherwise the app shows the full plots).
     log : callable, optional
         Where progress messages go.
+    defaults_file : str or pathlib.Path, optional
+        Variable-defaults YAML whose vector pairs link vector plots to
+        their components; defaults to :data:`DEFAULTS_FILE`.
+    config_file : str or pathlib.Path, optional
+        ADF config file to read ``fave_plots`` from; defaults to the one
+        the run recorded in its run info, if it still exists.
 
     Returns
     -------
@@ -435,7 +576,17 @@ def build(website_dir, num_procs=1, thumbnails=True, log=print):
         {"name": "ADF on GitHub", "url": "https://github.com/NCAR/ADF"},
         {"name": "Contact", "url": "https://github.com/NCAR/ADF/discussions"},
     ]
-    manifest = {"title": title, "seasons": SEASONS, "links": links, "runs": runs}
+    manifest = {
+        "title": title,
+        "seasons": SEASONS,
+        "links": links,
+        "related": read_related(defaults_file, log),
+        "fave_plots": read_fave_plots(website_dir, config_file, log),
+        "runs": runs,
+    }
+    missing = adf_web_app.fave_unmatched(manifest["fave_plots"], runs)
+    if missing:
+        log("  WARNING: these fave_plots have no plots: " + ", ".join(missing))
     adf_web_app.write_app(website_dir, manifest)
     return manifest
 
@@ -470,5 +621,8 @@ def find_websites(path):
         | {p for p in path.rglob("website") if p.is_dir() and is_site(p)}
     )
     mains = [p for p in found if p.name == "main_website"]
-    # case websites copied inside a main_website are rebuilt with it:
-    return [p for p in found if not any(m in p.parents for m in mains)]
+    # case websites a main_website holds or links to are rebuilt with it:
+    taken = {sub for m in mains for sub in case_sites(m)}
+    return [
+        p for p in found if p not in taken and not any(m in p.parents for m in mains)
+    ]

@@ -1157,11 +1157,27 @@ class AdfWeb(AdfObs):
             {"name": "Contact", "url": "https://github.com/NCAR/ADF/discussions"},
         ]
 
+        # Vector plots (Wind_200hpa, ...) are related to their components:
+        related = adf_web_app.related_from_defaults(var_defaults_dict)
+
+        # Favourite plots ("fave_plots"), shown on each website's Top plots page:
+        fave, problems = adf_web_app.fave_spec(self.get_basic_info("fave_plots"))
+        for problem in problems:
+            print(f"  WARNING: fave_plots: {problem}; skipped.")
+        missing = adf_web_app.fave_unmatched(fave, list(runs.values()))
+        if missing:
+            print(
+                "  WARNING: these fave_plots have no plots in this run: "
+                + ", ".join(missing)
+            )
+
         def manifest(run_list):
             return {
                 "title": "CAM Diagnostics",
                 "seasons": ["ANN", "DJF", "MAM", "JJA", "SON"],
                 "links": links,
+                "related": related,
+                "fave_plots": fave,
                 "runs": run_list,
             }
 
