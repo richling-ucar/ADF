@@ -361,6 +361,9 @@ class AdfInfo(AdfConfig):
             self.expand_references(self.__mdtf_info)
         # End if
 
+        # Initialize multi-case list
+        self.__multi_case_plots = self.read_config_var("multi_case_plots")
+
         # Get the current system user
         self.__user = getpass.getuser()
 
@@ -1065,6 +1068,25 @@ class AdfInfo(AdfConfig):
         self.__model_component = all_comps.pop()
         print(f"\t NOTE: Model component is set to '{self.__model_component}'")
 
+        # Make directories for multi-case diagnostics if applicable
+        self.__main_site_path = None
+        self.__main_site_assets_path = None
+        self.__main_site_img_path = None
+        if len(case_names) > 1:
+            multi_path = Path(self.get_basic_info("cam_diag_plot_loc", required=True))
+            multi_path.mkdir(parents=True, exist_ok=True)
+            main_site_path = multi_path / "main_website"
+            main_site_path.mkdir(exist_ok=True)
+            main_site_assets_path = main_site_path / "assets"
+            main_site_assets_path.mkdir(exist_ok=True)
+            main_site_img_path = main_site_path / "html_img"
+            main_site_img_path.mkdir(exist_ok=True)
+
+            # Initialize multi-case directories:
+            self.__main_site_path = main_site_path
+            self.__main_site_assets_path = main_site_assets_path
+            self.__main_site_img_path = main_site_img_path
+
         # Finally add baseline case (if applicable) for use by the website table
         # generator.  These files will be stored in the same location as the first
         # listed case.
@@ -1589,6 +1611,24 @@ class AdfInfo(AdfConfig):
             base_hist_strs = ""
         hist_strs = {"test_hist_str": cam_hist_strs, "base_hist_str": base_hist_strs}
         return hist_strs
+
+    # Create property needed to return the multi-case directories to scripts:
+    @property
+    def main_site_paths(self):
+        """Return the directories for multi-case diags if applicable."""
+
+        return {
+            "main_site_path": self.__main_site_path,
+            "main_site_assets_path": self.__main_site_assets_path,
+            "main_site_img_path": self.__main_site_img_path,
+        }
+
+    @property
+    def multi_case_plots(self):
+        """Return a copy of the "multi_case_plots" list to the user if requested."""
+        # Note that a copy is needed in order to avoid having a script mistakenly
+        # modify this variable, as it is mutable and thus passed by reference:
+        return copy.copy(self.__multi_case_plots)
 
     #########
 
