@@ -1897,8 +1897,10 @@ class AdfDiag(AdfWeb):
         # but then we don't get the nicely formated plot_location
         case_idx = 0
         plot_path = os.path.join(self.plot_location[case_idx], "mdtf")
+        # (unless set in the config file):
         for var in ["WORKING_DIR", "OUTPUT_DIR"]:
-            mdtf_info[var] = plot_path
+            if mdtf_info.get(var, "default") in (None, "default"):
+                mdtf_info[var] = plot_path
 
         #
         # Write the input settings json file
