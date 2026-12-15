@@ -1,6 +1,7 @@
 from pathlib import Path
 import numpy as np
 import xarray as xr
+from collections import OrderedDict
 import plotting_functions as pf
 import plotting_utils as plot_utils
 
@@ -57,6 +58,15 @@ def zonal_mean(adfobj):
     syear_baseline = adfobj.climo_yrs["syear_baseline"]
     eyear_baseline = adfobj.climo_yrs["eyear_baseline"]
 
+    #CAM simulation variables (this is always assumed to be a list):
+    case_names = adfobj.get_cam_info("cam_case_name", required=True)
+
+    # With more than one test case, also make the multi-case plots:
+    multi_plots = False
+    if len(case_names) > 1:
+        multi_plots = True
+        multi_dict = OrderedDict()
+
     res = adfobj.variable_defaults # will be dict of variable-specific plot preferences
     # or an empty dictionary if use_defaults was not specified in YAML.
 
@@ -102,7 +112,15 @@ def zonal_mean(adfobj):
             #Website category of the log-p plots (vres, where it is set
             #later, does not exist yet in this pre-flight pass):
             web_category = res.get(var, {}).get("category", None)
+            #Grab data for desired multi-plots (from yaml file)
+            if multi_plots:
+                if var not in multi_dict:
+                    multi_dict[var] = OrderedDict()
+                multi_dict[var][case_name] = OrderedDict()
             for s in seasons:
+                if multi_plots:
+                    multi_dict[var][case_name][s] = {}
+                    multi_dict[var][case_name][s]["Zonal"] = {}
                 #Check zonal log-p:
                 plot_name_log = plot_loc / f"{var}_logp_{s}_Zonal_Mean.{plot_type}"
 
@@ -177,6 +195,9 @@ def zonal_mean(adfobj):
         vres["plot_type"] = __name__
         #Extract category (if available):
         web_category = vres.get("category", None)
+
+        if multi_plots:
+            vres["multi_plots"] = True
 
         # load reference data (observational or baseline)
         if not adfobj.compare_obs:
@@ -374,7 +395,7 @@ def zonal_mean(adfobj):
                             "zonal_mean", case_name, var,
                             unstructured_plotting=vres.get("unstructured_plotting", False),
                         )
-                        pf.plot_zonal_mean_and_save(adfobj, wks, case_nickname, adfobj.data.ref_nickname,
+                        return pf.plot_zonal_mean_and_save(adfobj, wks, case_nickname, adfobj.data.ref_nickname,
                                                     [syear_cases[case_idx],eyear_cases[case_idx]],
                                                     [syear_baseline,eyear_baseline],
                                                     mseasons[s], oseasons[s], has_lev, log_p=log_p, obs=adfobj.compare_obs, **vres)
@@ -388,13 +409,24 @@ def zonal_mean(adfobj):
                                                      [syear_baseline,eyear_baseline],
                                                      oseasons[s], has_lev, log_p=log_p, **vres)
                     #End if
+                    return None
                 #End def
 
                 #Create plots
                 if plot_name not in zonal_skip:
 
                     #Create new plot:
-                    make_plot(plot_name, log_p=False)
+                    result = make_plot(plot_name, log_p=False)
+
+                    # Keep the plotted data for the multi-case plots:
+                    if result and multi_plots:
+                        for key, label in (("m_data", "test"), ("o_data", "base"),
+                                           ("diff_data", "diff")):
+                            check_str = f"{case_nickname} - {label}"
+                            if check_str in result:
+                                multi_dict[var][case_name][s]["Zonal"][key] = result[check_str]
+                        # End for
+                    # End if
 
                     #Add plot to website (if enabled):
                     adfobj.add_website_data(plot_name, var, case_name, season=s, plot_type="Zonal")
@@ -411,6 +443,30 @@ def zonal_mean(adfobj):
 
             #End for (seasons loop)
         #End for (case names loop)
+
+        #Multi-case plot of all cases for this variable, made now so that its
+        #data need not be kept for the rest of the variables.  Seasons without
+        #every case's data are skipped, and plots that already exist are just
+        #added to the website:
+        if multi_plots:
+            print(f"\t    Generating zonal multi-case plots for {var}...")
+            # (a copy, so the variable defaults themselves are not changed):
+            mvres = dict(res.get(var, {}))
+            pf.multi_zonal_plots(
+                                adfobj.main_site_paths["main_site_assets_path"],
+                                var,
+                                "Zonal",
+                                case_names,
+                                [adfobj.data.test_nicknames, adfobj.data.ref_nickname],
+                                [syear_cases,eyear_cases],
+                                [syear_baseline,eyear_baseline],
+                                multi_dict.pop(var, {}),
+                                mvres.get("category", None),
+                                adfobj,
+                                seasons=list(seasons),
+                                **mvres
+                                )
+        #End if (multi-case)
     #End for (variables loop)
 
     #Notify user that script has ended:

@@ -90,6 +90,13 @@ def cam_taylor_diagram(adfobj):
     syear_cases: list = adfobj.climo_yrs["syears"]
     eyear_cases: list = adfobj.climo_yrs["eyears"]
 
+    # Multi-case runs also get a combined diagram on the main (multi-case)
+    # website, and an individual case vs baseline diagram for each case:
+    multi_case = len(case_names) > 1
+    if multi_case:
+        main_site_assets_path = adfobj.main_site_paths["main_site_assets_path"]
+    #End if
+
     # ADF variable which contains the output path for plots and tables:
     plot_location = adfobj.plot_location
     if not plot_location:
@@ -189,16 +196,28 @@ def cam_taylor_diagram(adfobj):
     #
     for season, months in seasons.items():
         logger.debug(f"TAYLOR DIAGRAM SEASON: {season}")
-        plot_name = plot_loc / f"TaylorDiag_{season}_Special_Mean.{plot_type}"
+        if multi_case:
+            plot_name = main_site_assets_path / f"TaylorDiag_{season}_Special_Mean_multi_plot.{plot_type}"
+            case_plot_names = [Path(plot_location[i]) / f"TaylorDiag_{season}_Special_Mean.{plot_type}"
+                               for i in range(len(case_names))]
+        else:
+            plot_name = plot_loc / f"TaylorDiag_{season}_Special_Mean.{plot_type}"
+            case_plot_names = []
+        #End if
 
-        # Check redo_plot. If set to True: remove old plot, if it already exists:
-        if (not redo_plot) and plot_name.is_file():
-            #Add already-existing plot to website (if enabled):
+        # Check redo_plot. If set to True: remove old plot(s), if they already exist:
+        all_plots = [plot_name] + case_plot_names
+        if (not redo_plot) and all(pname.is_file() for pname in all_plots):
+            #Add already-existing plot(s) to website (if enabled):
             adfobj.debug_log(f"'{plot_name}' exists and clobber is false.")
-            adfobj.add_website_data(plot_name, "TaylorDiag", None, season=season, multi_case=True)
+            _add_taylor_website_data(adfobj, plot_name, case_plot_names, case_names,
+                                     season, multi_case)
             continue
-        elif (redo_plot) and plot_name.is_file():
-            plot_name.unlink()
+        elif redo_plot:
+            for pname in all_plots:
+                if pname.is_file():
+                    pname.unlink()
+        #End if
 
         # hold the data in a DataFrame for each case
         # variable | correlation | stddev ratio | bias
@@ -246,9 +265,23 @@ def cam_taylor_diagram(adfobj):
         fig.savefig(plot_name, bbox_inches='tight')
         adfobj.debug_log(f"\t Taylor Diagram: completed {season}. \n\t File: {plot_name}")
 
-        #Add plot to website (if enabled):
-        adfobj.add_website_data(plot_name, "TaylorDiag", None, season=season, multi_case=True)
         plt.close(fig)
+
+        #If multi-case, also make each individual case vs baseline diagram:
+        for i, case in enumerate(case_names if multi_case else []):
+            fig_m, ax_m = taylor_plot_setup(title=f"Taylor Diagram - {season}",
+                                            baseline=f"Baseline: {base_nickname}  yrs: {syear_baseline}-{eyear_baseline}")
+            ax_m = plot_taylor_data(ax_m, result_by_case[case], case_color=case_colors[i], use_bias=True)
+            ax_m = taylor_plot_finalize(ax_m, [test_nicknames[i]], [case_colors[i]],
+                                        [syear_cases[i]], [eyear_cases[i]], needs_bias_labels=True)
+            fig_m.text(0.9, 0.9, "\n".join(txtstrs), va='top')
+            fig_m.savefig(case_plot_names[i], bbox_inches='tight')
+            plt.close(fig_m)
+        #End for
+
+        #Add plot(s) to website (if enabled):
+        _add_taylor_website_data(adfobj, plot_name, case_plot_names, case_names,
+                                 season, multi_case)
         logger.debug(f"TAYLOR DIAGRAM FINISHED WITH {season}")
 
     #Notify user that script has ended:
@@ -257,6 +290,24 @@ def cam_taylor_diagram(adfobj):
 #
 # --- Local Functions ---
 #
+
+def _add_taylor_website_data(adfobj, plot_name, case_plot_names, case_names, season, multi_case):
+    """Add the Taylor diagram(s) for `season` to the website.
+
+    Single case: the one diagram.  Multi-case: the combined diagram on the
+    multi-case site, and each case's own diagram on that case's site.
+    """
+    if not multi_case:
+        adfobj.add_website_data(plot_name, "TaylorDiag", None, season=season, multi_case=True)
+        return
+    adfobj.add_website_data(plot_name, "TaylorDiag", None, multi_plot_ext="cam_taylor_diagram",
+                            category=None, season=season, multi_case=True,
+                            plot_type="Special", script=__file__)
+    for case, case_plot in zip(case_names, case_plot_names):
+        adfobj.add_website_data(case_plot, "TaylorDiag", case, category=None, season=season,
+                                plot_type="Special", script=__file__)
+    #End for
+
 
 # --- DERIVED VARIABLES ---
 

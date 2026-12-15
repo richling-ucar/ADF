@@ -26,6 +26,10 @@ def tape_recorder(adfobj):
 
     NOTE: If the baseline case is observations, it will be ignored
         since a defualt set of obs are already being compared against in the tape recorder.
+
+    With more than one test case, the plot of all cases goes on the main
+    (multi-case) website, and each test case also gets a plot of its own
+    (with the baseline, if there is one) on its website.
     """
     #Notify user that script has started:
     msg = "\n  Generating tape recorder plots..."
@@ -38,6 +42,7 @@ def tape_recorder(adfobj):
 
     #Grab test case name(s)
     case_names = adfobj.get_cam_info('cam_case_name', required=True)
+    multi_case = len(case_names) > 1
 
     #Cases run on pre-made climatologies alone have no time series to read;
     #they get no panel, and the plot is skipped only if no case has any:
@@ -135,19 +140,39 @@ def tape_recorder(adfobj):
     var = "Q"
 
     #This may have to change if other variables are desired in this plot type?
-    plot_name = plot_loc / f"{var}_TapeRecorder_ANN_Special_Mean.{plot_type}"
+    plot_file_name = f"{var}_TapeRecorder_ANN_Special_Mean.{plot_type}"
+    if multi_case:
+        main_site_assets_path = adfobj.main_site_paths["main_site_assets_path"]
+        plot_name = main_site_assets_path / plot_file_name.replace("_Mean.", "_Mean_multi_plot.")
+    else:
+        plot_name = plot_loc / plot_file_name
+    #End if
+
+    #Each test case's own plot (multi-case only):
+    case_plots = []
+    if multi_case:
+        case_plots = [Path(plot_location[i]) / plot_file_name
+                      for i in range(len(adfobj.get_cam_info('cam_case_name')))]
+    #End if
+    all_plots = [plot_name] + case_plots
 
     print(f"\t - Plotting annual tape recorder for {var}")
 
-    # Check redo_plot. If set to True: remove old plot, if it already exists:
-    if (not redo_plot) and plot_name.is_file():
-        #Add already-existing plot to website (if enabled):
-        adfobj.debug_log(f"'{plot_name}' exists and clobber is false.")
-        adfobj.add_website_data(plot_name, f"{var}_TapeRecorder", None, season="ANN", multi_case=True)
+    # Check redo_plot. If set to True: remove old plots, if they already exist:
+    if (not redo_plot) and all(p.is_file() for p in all_plots):
+        #Add already-existing plots to website (if enabled):
+        adfobj.debug_log(f"Tape recorder plots {[str(p) for p in all_plots]} exist and clobber is false.")
+        _add_tape_recorder_plot(adfobj, plot_name, var, None, multi_case)
+        for idx, case_plot in enumerate(case_plots):
+            _add_tape_recorder_plot(adfobj, case_plot, var, case_names[idx])
+        #End for
         return
 
-    elif (redo_plot) and plot_name.is_file():
-        plot_name.unlink()
+    elif redo_plot:
+        for plot_file in all_plots:
+            if plot_file.is_file():
+                plot_file.unlink()
+    #End if
     
     # Plotting
     #---------
@@ -170,26 +195,9 @@ def tape_recorder(adfobj):
     era5 = era5.groupby('time.month').mean('time')
     era5_data = era5.Q
 
-    #Set up figure and plot MLS and ERA5 data
-    fig = plt.figure(figsize=(16,16))
-    x1, x2, y1, y2 = get5by5coords_zmplots()
-
-    plot_step = 0.5e-7
-    plot_min = 1.5e-6
-    plot_max = 3.5e-6
-
-    ax = plot_pre_mon(fig, mls, plot_step,plot_min,plot_max,'MLS',
-                      x1[0],x2[0],y1[0],y2[0],cmap=cmap, paxis='lev',
-                      taxis='month',climo_yrs="2004-2021")
-
-    ax = plot_pre_mon(fig, era5_data, plot_step,plot_min,plot_max,
-                      'ERA5',x1[1],x2[1],y1[1],y2[1], cmap=cmap, paxis='pre',
-                      taxis='month',climo_yrs="1980-2020")
-
-
-    #Loop over case(s) and start count at 2 to account for MLS and ERA5 plots above
-    runname_LT=[]
-    count=2
+    #Read each case's data, keeping (nickname, monthly tropical mean,
+    #climo years, case index, whether it is the baseline):
+    panels = []
     for idx,key in enumerate(test_nicknames):
         case_name = case_names[idx]
 
@@ -238,12 +246,9 @@ def tape_recorder(adfobj):
             dat_tropics = cosweightlat(dat[var].mean('lon'), -10, 10)
         #End if
         dat_mon = dat_tropics.groupby('time.month').mean('time').load()
-        ax = plot_pre_mon(fig, dat_mon,
-                                plot_step, plot_min, plot_max, key,
-                                x1[count],x2[count],y1[count],y2[count],cmap=cmap, paxis='lev',
-                                taxis='month',climo_yrs=f"{start_years[idx]}-{end_years[idx]}")
-        count=count+1
-        runname_LT.append(key)
+        panels.append((key, dat_mon, f"{start_years[idx]}-{end_years[idx]}", idx, is_baseline))
+    #End for
+    runname_LT = [panel[0] for panel in panels]
 
     #Check to see if any cases were successful
     if not runname_LT:
@@ -253,33 +258,23 @@ def tape_recorder(adfobj):
         #End tape recorder plotting script:
         return
 
-    #Shift colorbar if there are less than 5 subplots
-    # There will always be at least 2 (MLS and ERA5)
-    if len(runname_LT) == 1:
-        x1_loc = (x1[1]-x1[0])/2
-        x2_loc = ((x2[2]-x2[1])/2)+x2[1]
-    elif len(runname_LT) == 2:
-        x1_loc = (x1[1]-x1[0])/2
-        x2_loc = ((x2[3]-x2[2])/2)+x2[2]
-    else:
-        x1_loc = x1[1]
-        x2_loc = x2[3]
+    #All cases in one plot:
+    _plot_tape_recorder(plot_name, var, mls, era5_data,
+                        [panel[:3] for panel in panels], cmap)
+    _add_tape_recorder_plot(adfobj, plot_name, var, None, multi_case)
 
-    y1_loc = y1[count]-0.03
-    y2_loc = y1[count]-0.02
-
-    ax = plotcolorbar(fig, plot_step, plot_min, plot_max, f'{var} (kg/kg)',
-                      x1_loc, x2_loc, y1_loc, y2_loc,fsize=10,
-                      cmap=cmap)
-    
-    ax.tick_params('both', length=5, width=1.5, which='major')
-    ax.tick_params('both', length=5, width=1.5, which='minor')
-
-    #Save image
-    fig.savefig(plot_name, bbox_inches='tight', facecolor='white')
-
-    #Add plot to website (if enabled):
-    adfobj.add_website_data(plot_name, f"{var}_TapeRecorder", None, season="ANN", multi_case=True)
+    #Each test case on its own, with the baseline (if there is one):
+    if multi_case:
+        base_panels = [panel[:3] for panel in panels if panel[4]]
+        for key, dat_mon, yrs, idx, is_baseline in panels:
+            if is_baseline:
+                continue
+            #End if
+            _plot_tape_recorder(case_plots[idx], var, mls, era5_data,
+                                base_panels + [(key, dat_mon, yrs)], cmap)
+            _add_tape_recorder_plot(adfobj, case_plots[idx], var, case_names[idx])
+        #End for
+    #End if
 
     #Notify user that script has ended:
     print("  ...Tape recorder plots have been generated successfully.")
@@ -289,6 +284,111 @@ def tape_recorder(adfobj):
 
 
 # Helper Functions
+###################
+
+def _add_tape_recorder_plot(adfobj, plot_file, var, case_name, all_cases=False):
+    """Add a tape recorder plot to the website.
+
+    Parameters
+    ----------
+    adfobj : AdfDiag
+        The diagnostics object.
+    plot_file : pathlib.Path
+        The plot.
+    var : str
+        The plotted variable.
+    case_name : str or None
+        The test case the plot belongs to, or ``None`` for the plot of all cases.
+    all_cases : bool, optional
+        Whether this is the plot of all cases in a multi-case run, which goes
+        on the main (multi-case) website.
+    """
+    if all_cases:
+        adfobj.add_website_data(plot_file, f"{var}_TapeRecorder", None,
+                                multi_plot_ext="tape_recorder", category=None, season="ANN",
+                                multi_case=True, plot_type="Special", script=__file__)
+    else:
+        adfobj.add_website_data(plot_file, f"{var}_TapeRecorder", case_name, season="ANN",
+                                multi_case=True, script=__file__)
+    #End if
+
+
+def _tape_recorder_grid(npanels, max_cols=5):
+    """Rows and columns for ``npanels`` tape recorder panels.
+
+    At most ``max_cols`` panels go in a row, and the rows are filled as
+    evenly as possible, so that 6 panels make 2 rows of 3, not a row of 5
+    and a row of 1.
+    """
+    nrows = int(np.ceil(npanels / max_cols))
+    ncols = int(np.ceil(npanels / nrows))
+    return nrows, ncols
+
+
+def _plot_tape_recorder(plot_file, var, mls, era5_data, panels, cmap):
+    """Make one tape recorder plot: MLS, ERA5, then one panel per case.
+
+    The grid, the figure size and the colorbar length all follow the number
+    of panels, so there is no empty space for any number of cases.
+
+    Parameters
+    ----------
+    plot_file : pathlib.Path
+        Where to save the plot.
+    var : str
+        The plotted variable.
+    mls, era5_data : xarray.DataArray
+        The MLS and ERA5 monthly means.
+    panels : list of tuple
+        (title, monthly mean, climo years string) of each case to plot.
+    cmap : str
+        Name of the colormap.
+    """
+    plot_step = 0.5e-7
+    plot_min = 1.5e-6
+    plot_max = 3.5e-6
+
+    #(data, title, pressure coordinate, climo years) of every panel:
+    all_panels = [(mls, "MLS", "lev", "2004-2021"),
+                  (era5_data, "ERA5", "pre", "1980-2020")]
+    all_panels += [(dat_mon, title, "lev", climo_yrs) for title, dat_mon, climo_yrs in panels]
+
+    nrows, ncols = _tape_recorder_grid(len(all_panels))
+
+    #Each panel is about 2.6 x 2.4 inches, as in the original 5x5 layout,
+    #with room between rows for the titles and years, and a thin row at the
+    #bottom for the colorbar:
+    panel_w, panel_h, cbar_h = 2.6, 2.4, 0.9
+    fig = plt.figure(figsize=(ncols * panel_w * 1.25, nrows * panel_h * 1.35 + cbar_h))
+    gs = fig.add_gridspec(nrows + 1, ncols,
+                          height_ratios=[panel_h] * nrows + [cbar_h * 0.4],
+                          hspace=0.45, wspace=0.3)
+
+    for i, (data, title, paxis, climo_yrs) in enumerate(all_panels):
+        ax = fig.add_subplot(gs[i // ncols, i % ncols])
+        plot_pre_mon(fig, data, plot_step, plot_min, plot_max, title,
+                     oplot=True, ax=ax, cmap=cmap, paxis=paxis,
+                     taxis='month', climo_yrs=climo_yrs)
+    #End for
+
+    #The colorbar spans the middle 80% of the columns' width:
+    cbar_pos = gs[nrows, :].get_position(fig)
+    width = cbar_pos.x1 - cbar_pos.x0
+    x1_loc = cbar_pos.x0 + 0.1 * width
+    x2_loc = cbar_pos.x1 - 0.1 * width
+    y_mid = (cbar_pos.y0 + cbar_pos.y1) / 2
+    bar_h = 0.25 / fig.get_figheight()  #a quarter-inch tall bar
+    ax = plotcolorbar(fig, plot_step, plot_min, plot_max, f'{var} (kg/kg)',
+                      x1_loc, x2_loc, y_mid - bar_h / 2, y_mid + bar_h / 2,
+                      fsize=10, cmap=cmap)
+
+    ax.tick_params('both', length=5, width=1.5, which='major')
+    ax.tick_params('both', length=5, width=1.5, which='minor')
+
+    #Save image
+    fig.savefig(plot_file, bbox_inches='tight', facecolor='white')
+    plt.close(fig)
+
 ###################
 
 def blue2red_cmap(n, nowhite = False):
@@ -389,35 +489,6 @@ def precip_cmap(n, nowhite=False):
 
 #########
 
-def get5by5coords_zmplots():
-    """
-    positioning for 5x5 plots
-    """
-    x1 = [0.02,0.225,0.43,0.635,0.84,
-          0.02,0.225,0.43,0.635,0.84,
-          0.02,0.225,0.43,0.635,0.84,
-          0.02,0.225,0.43,0.635,0.84,
-          0.02,0.225,0.43,0.635,0.84] 
-    x2 = [0.18,0.385,0.59,0.795,1,
-          0.18,0.385,0.59,0.795,1,
-          0.18,0.385,0.59,0.795,1,
-          0.18,0.385,0.59,0.795,1,
-          0.18,0.385,0.59,0.795,1]
-    y1 = [0.8,0.8,0.8,0.8,0.8,
-          0.6,0.6,0.6,0.6,0.6,
-          0.4,0.4,0.4,0.4,0.4,
-          0.2,0.2,0.2,0.2,0.2,
-          0.,0.,0.,0.,0.]
-    y2 = [0.95,0.95,0.95,0.95,0.95,
-          0.75,0.75,0.75,0.75,0.75,
-          0.55,0.55,0.55,0.55,0.55,
-          0.35,0.35,0.35,0.35,0.35,
-          0.15,0.15,0.15,0.15,0.15]
-    
-    return x1, x2, y1, y2
-
-#########
-
 def plotcolorbar(fig, ci, cmin, cmax, titlestr, x1, x2, y1, y2, 
    cmap='blue2red', orient='horizontal', posneg='both', ticks=None, fsize=14, nowhite=False,
    contourlines=False, contourlinescale=1):
@@ -472,10 +543,10 @@ def plotcolorbar(fig, ci, cmin, cmax, titlestr, x1, x2, y1, y2,
     
     if (ticks):
         clb = mpl.colorbar.ColorbarBase(ax, cmap=mymap,
-           orientation=orient, norm=norm, values=clevplot, ticks=ticks)
+           orientation=orient, norm=norm, values=clevplot, ticks=ticks, extend='both')
     else:
         clb = mpl.colorbar.ColorbarBase(ax, cmap=mymap, 
-           orientation=orient, norm=norm, values=clevplot)
+           orientation=orient, norm=norm, values=clevplot, extend='both')
 
     clb.ax.tick_params(labelsize=fsize)
     clb.set_label(titlestr, fontsize=fsize+2)
@@ -566,7 +637,7 @@ def plot_pre_mon(fig, data, ci, cmin, cmax, expname, x1=None, x2=None, y1=None, 
     if climo_yrs:
         ax.set_xlabel(f"{climo_yrs}", loc='center',
                            fontsize=8)
-    ax.contourf(monticks2, -np.log10(data[paxis]), dataplot, levels=clevs, cmap=mymap, extend='max')
+    ax.contourf(monticks2, -np.log10(data[paxis]), dataplot, levels=clevs, cmap=mymap, extend='both')
     ax.set_ylim(-np.log10(100),-np.log10(3))
     ax.set_yticks([-np.log10(100),-np.log10(30),-np.log10(10),-np.log10(3)])
     ax.set_yticklabels(['100','30','10','3'])

@@ -14,13 +14,13 @@ plot_file_op
 # Import standard modules:
 from pathlib import Path
 import numpy as np
+from collections import OrderedDict
 
 # Import local modules:
 import plotting_functions as pf
 from aod_latlon import aod_latlon 
 import adf_utils as utils
 import plotting_utils as plot_utils
-import plotting_functions as pf
 
 # Warnings
 import warnings  # use to warn user about missing files.
@@ -91,12 +91,63 @@ def global_latlon_map(adfobj):
     # Get configuration
     config = get_plot_config(adfobj)
     
+    multi_plots = False
+    multi_dict = {}
+
+    #Grab case years
+    syear_cases = adfobj.climo_yrs["syears"]
+    eyear_cases = adfobj.climo_yrs["eyears"]
+
+    case_names = adfobj.data.case_names
+
+    # With more than one test case, also make the multi-case plots:
+    if len(case_names) > 1:
+        multi_plots = True
+        multi_dict = OrderedDict()
+
     # Process regular variables
+    config["multi_dict"] = multi_dict if multi_plots else None
+
     for var in adfobj.plot_var_list:
         #Notify user of variable being plotted:
         print(f"\t - lat-lon plot for {var}")
 
-        process_variable(adfobj, var, **config)
+        if multi_plots:
+            multi_dict[var] = OrderedDict()
+
+        has_dims = process_variable(adfobj, var, **config)
+
+        #Multi-case plot of all cases for this variable (lat/lon data only):
+        # (seasons without every case's data are skipped, and plots
+        # that already exist are just added to the website):
+        if multi_plots:
+            test_nicknames = adfobj.data.test_nicknames
+            base_nickname = adfobj.data.ref_nickname
+            base_climo_yrs = [adfobj.climo_yrs["syear_baseline"], adfobj.climo_yrs["eyear_baseline"]]
+            main_site_assets_path = adfobj.main_site_paths["main_site_assets_path"]
+
+            vres = dict(adfobj.variable_defaults.get(var, {}))
+            if has_dims and has_dims.get('has_lev'):
+                vres["levs"] = adfobj.get_basic_info("plot_press_levels")
+            web_category = vres.get("category", None)
+
+            print(f"\t    Generating lat/lon multi-case plots for {var}...")
+            pf.multi_map_plots(
+                            main_site_assets_path,
+                            var,
+                            "LatLon",
+                            case_names,
+                            [test_nicknames,base_nickname],
+                            [syear_cases,eyear_cases],
+                            base_climo_yrs,
+                            # (and its data are not needed after this):
+                            multi_dict.pop(var),
+                            web_category,
+                            adfobj,
+                            **vres
+                        )
+        #End if (multi-case)
+    #End for (variables)
 
     # Handle AOD special case
     if "AODVISdn" in adfobj.diag_var_list:
@@ -106,7 +157,9 @@ def global_latlon_map(adfobj):
     print("  ...lat/lon maps have been generated successfully.")
 
 
-def process_variable(adfobj, var, seasons, pres_levs, plot_type, redo_plot, unstruct_plotting):
+
+def process_variable(adfobj, var, seasons, pres_levs, plot_type, redo_plot, unstruct_plotting,
+                     multi_dict=None):
     vres = adfobj.variable_defaults.get(var, {})
     vres["plot_type"] = __name__
     vres = plot_utils.add_var_name_key_to_vres(adfobj, var, vres)
@@ -128,8 +181,8 @@ def process_variable(adfobj, var, seasons, pres_levs, plot_type, redo_plot, unst
                 continue
             process_case(adfobj, case_name, case_idx, var, odata,
                         seasons, pres_levs, plot_type, redo_plot,
-                        cvres, web_category)
-        return
+                        cvres, web_category, multi_dict)
+        return None
 
     # Load reference data
     #odata = load_reference_data(adfobj, var)
@@ -137,7 +190,9 @@ def process_variable(adfobj, var, seasons, pres_levs, plot_type, redo_plot, unst
     odata, vres = load_reference_data(adfobj, var, vres)
     if odata is None:
         print(f"[global_latlon_map][process_variable] finds no reference data.")
-        return
+        return None
+
+    has_dims = None
 
     #Loop over model cases:
     for case_idx, case_name in enumerate(adfobj.data.case_names):
@@ -150,9 +205,13 @@ def process_variable(adfobj, var, seasons, pres_levs, plot_type, redo_plot, unst
             )
             if codata is None:
                 continue
-        process_case(adfobj, case_name, case_idx, var, codata,
+        case_dims = process_case(adfobj, case_name, case_idx, var, codata,
                     seasons, pres_levs, plot_type, redo_plot,
-                    cvres, web_category)
+                    cvres, web_category, multi_dict)
+        if case_dims:
+            has_dims = case_dims
+    #End for
+    return has_dims
 
 
 
@@ -211,7 +270,7 @@ def load_reference_data(adfobj, var, vres, test_case=None):
 
 
 def process_case(adfobj, case_name, case_idx, var, odata, seasons, 
-                pres_levs, plot_type, redo_plot, vres, web_category):
+                pres_levs, plot_type, redo_plot, vres, web_category, multi_dict):
     """Process individual case data and generate plots."""
     plot_loc = Path(adfobj.plot_location[case_idx])
     plot_loc.mkdir(parents=True, exist_ok=True)
@@ -275,9 +334,14 @@ def process_case(adfobj, case_name, case_idx, var, odata, seasons,
         "global_latlon_map", case_name, var,
         unstructured_plotting=vres["unstructured_plotting"],
     )
+    if multi_dict is not None:
+        multi_dict[var][case_name] = OrderedDict(
+            (s, OrderedDict()) for s in seasons.keys()
+        )
     process_plots(adfobj, mdata, odata, case_name, case_idx,
                  var, seasons, pres_levs, plot_loc, plot_type,
-                 redo_plot, vres, web_category, has_dims)
+                 redo_plot, vres, web_category, has_dims, multi_dict)
+    return has_dims
 
 
 def get_plot_config(adfobj):
@@ -298,7 +362,8 @@ def get_plot_config(adfobj):
         'plot_type': adfobj.read_config_var("diag_basic_info").get('plot_type', 'png'),
         'redo_plot': adfobj.get_basic_info('redo_plot'),
         'pres_levs': adfobj.get_basic_info("plot_press_levels"),
-        'unstruct_plotting': unstructured
+        'unstruct_plotting': unstructured,
+        'multi_dict': None,
     }
 
 
@@ -367,14 +432,14 @@ def plot_file_op(adfobj, plot_name, var, case_name, season, web_category, redo_p
         else:
             #Add already-existing plot to website (if enabled):
             adfobj.add_website_data(plot_name, var, case_name, category=web_category,
-                                    season=season, plot_type=plot_type)
+                                    season=season, plot_type=plot_type,script=__file__)
             return False  # False tells caller that file exists and not to overwrite
     else:
         return True
 
 
 def process_plots(adfobj, mdata, odata, case_name, case_idx, var, seasons, 
-                 pres_levs, plot_loc, plot_type, redo_plot, vres, web_category, has_dims):
+                 pres_levs, plot_loc, plot_type, redo_plot, vres, web_category, has_dims, multi_dict):
     """Process and generate plots for different seasons and pressure levels.
     
     Parameters
@@ -441,7 +506,7 @@ def process_plots(adfobj, mdata, odata, case_name, case_idx, var, seasons,
                         mseasons, oseasons, dseasons, pseasons,
                         syear_cases[case_idx], eyear_cases[case_idx],
                         syear_baseline, eyear_baseline,
-                        web_category, case_idx, vres)
+                        web_category, case_idx, vres, multi_dict)
     else:
         # Process 3D data with pressure levels
         process_3d_plots(adfobj, mdata, odata, case_name, case_nickname, 
@@ -449,7 +514,7 @@ def process_plots(adfobj, mdata, odata, case_name, case_idx, var, seasons,
                         mseasons, oseasons, dseasons, pseasons,
                         syear_cases[case_idx], eyear_cases[case_idx],
                         syear_baseline, eyear_baseline,
-                        web_category, case_idx, vres)
+                        web_category, case_idx, vres, multi_dict)
 
 def check_existing_plots(adfobj, var, plot_loc, plot_type, case_name, 
                         seasons, pres_levs, has_dims, web_category, redo_plot):
@@ -490,7 +555,7 @@ def process_2d_plots(adfobj, mdata, odata, case_name, case_nickname,
                     var, seasons, plot_loc, plot_type, doplot,
                     mseasons, oseasons, dseasons, pseasons,
                     syear_case, eyear_case, syear_baseline, eyear_baseline,
-                    web_category, case_idx, vres):
+                    web_category, case_idx, vres, multi_dict=None):
     """Process and generate 2D plots."""
     for s in seasons.keys():
         plot_name = plot_loc / f"{var}_{s}_LatLon_Mean.{plot_type}"
@@ -510,23 +575,32 @@ def process_2d_plots(adfobj, mdata, odata, case_name, case_nickname,
         vres["panel_stats"] = _panel_stats(adfobj, case_name, var, s, mseason, oseason, vres)
 
         # Generate plot
-        pf.plot_map_and_save(adfobj, plot_name, case_nickname, adfobj.data.ref_nickname,
+        result = pf.plot_map_and_save(adfobj, plot_name, case_nickname, adfobj.data.ref_nickname,
                             [syear_case, eyear_case],
                             [syear_baseline, eyear_baseline],
                             mseason, oseason, dseason, pseason,
-                            obs=adfobj.compare_obs, 
+                            obs=adfobj.compare_obs, multi_plot_dict=multi_dict,
                             **vres)
 
         # Add to website
         adfobj.add_website_data(plot_name, var, case_name, 
                                category=web_category,
-                               season=s, plot_type="LatLon")
+                               season=s, plot_type="LatLon",script=__file__)
+
+        # Keep the plotted data for the multi-case plots (keyed by nickname):
+        if multi_dict is not None and result:
+            multi_dict[var][case_name][s]["LatLon"] = {
+                "m_data": result[f'{case_nickname} - test'],
+                "o_data": result[f'{case_nickname} - base'],
+                "diff_data": result[f'{case_nickname} - diff'],
+            }
+
 
 def process_3d_plots(adfobj, mdata, odata, case_name, case_nickname,
                     var, seasons, pres_levs, plot_loc, plot_type, doplot,
                     mseasons, oseasons, dseasons, pseasons, 
                     syear_case, eyear_case, syear_baseline, eyear_baseline,
-                    web_category, case_idx, vres):
+                    web_category, case_idx, vres, multi_dict=None):
     """Process and generate 3D plots with pressure levels."""
     for pres in pres_levs:
         # Validate pressure level exists
@@ -557,16 +631,24 @@ def process_3d_plots(adfobj, mdata, odata, case_name, case_nickname,
             )
 
             # Generate plot
-            pf.plot_map_and_save(adfobj, plot_name, case_nickname, adfobj.data.ref_nickname,
+            result = pf.plot_map_and_save(adfobj, plot_name, case_nickname, adfobj.data.ref_nickname,
                                 [syear_case, eyear_case],
                                 [syear_baseline, eyear_baseline],
-                                mseason.sel(lev=pres), 
+                                mseason.sel(lev=pres),
                                 oseason.sel(lev=pres),
                                 dseason,
                                 pseason,
-                                obs=adfobj.compare_obs, **vres)
+                                obs=adfobj.compare_obs, multi_plot_dict=multi_dict, **vres)
 
             # Add to website
             adfobj.add_website_data(plot_name, f"{var}_{pres}hpa",
                                    case_name, category=web_category,
-                                   season=s, plot_type="LatLon")
+                                   season=s, plot_type="LatLon", script=__file__)
+
+            # Keep the plotted data for the multi-case plots (keyed by nickname):
+            if multi_dict is not None and result:
+                multi_dict[var][case_name][s].setdefault("LatLon", {})[pres] = {
+                    "m_data": result[f'{case_nickname} - test'],
+                    "o_data": result[f'{case_nickname} - base'],
+                    "diff_data": result[f'{case_nickname} - diff'],
+                }

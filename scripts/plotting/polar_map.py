@@ -1,5 +1,6 @@
 """Module to make polar stereographic maps."""
 from pathlib import Path
+from collections import OrderedDict
 import numpy as np
 
 # ADF library
@@ -106,6 +107,12 @@ def polar_map(adfobj):
     #CAM simulation variables (this is always assumed to be a list):
     case_names = adfobj.get_cam_info("cam_case_name", required=True)
 
+    # With more than one test case, also make the multi-case plots:
+    multi_plots = False
+    if len(case_names) > 1:
+        multi_plots = True
+        multi_dict = OrderedDict()
+
     #Grab case years
     syear_cases = adfobj.climo_yrs["syears"]
     eyear_cases = adfobj.climo_yrs["eyears"]
@@ -116,7 +123,6 @@ def polar_map(adfobj):
         if not var_obs_dict:
             print("\t No observations found to plot against, so no polar maps will be generated.")
             return
-
 
     #Grab baseline years (which may be empty strings if using Obs):
     syear_baseline = adfobj.climo_yrs["syear_baseline"]
@@ -145,7 +151,6 @@ def polar_map(adfobj):
     #print(f"\t NOTE: redo_plot is set to {redo_plot}")
     #-----------------------------------------
 
-
     #Determine if user wants to plot 3-D variables on
     #pressure levels:
     #(none given, e.g. in land config files, means no pressure-level plots)
@@ -158,10 +163,56 @@ def polar_map(adfobj):
                "MAM": [3, 4, 5],
                "SON": [9, 10, 11]
                }
+    has_levs = {}
+
+    multi_hemis = []
+    if multi_plots:
+        # Only the atmosphere's polar plot types are supported so far:
+        multi_hemis = [hemi for hemi in hemi_types if hemi in ("NHPolar", "SHPolar")]
+        if not multi_hemis:
+            print(f"\t    Multi-case polar plots are not available for {hemi_types} yet.")
+        # End if
+    # End if
+
+    def multi_case_plots(var):
+        """Make (or add to the website) the multi-case plots of ``var``,
+        and drop its data, which is not needed after this."""
+        multi_dict_var = multi_dict.pop(var, {})
+        if not multi_hemis:
+            return
+        # (a copy, so the variable defaults themselves are not changed):
+        mvres = dict(res.get(var, {}))
+        mvres.pop("levs", None)
+        if has_levs.get(var):
+            mvres["levs"] = has_levs[var]
+        # End if
+        print(f"\t    Generating polar multi-case plots for {var}...")
+        # Seasons without every case's data are skipped, and plots
+        # that already exist are just added to the website:
+        for hemi in multi_hemis:
+            pf.multi_map_plots(
+                adfobj.main_site_paths["main_site_assets_path"],
+                var,
+                hemi,
+                case_names,
+                [test_nicknames, base_nickname],
+                [syear_cases, eyear_cases],
+                [syear_baseline, eyear_baseline],
+                multi_dict_var,
+                mvres.get("category", None),
+                adfobj,
+                seasons=list(seasons),
+                **mvres,
+            )
+        # End for
 
     # probably want to do this one variable at a time:
     for var in var_list:
         print(f"\t - polar maps for {var}")
+
+        if multi_plots:
+            if var not in multi_dict:
+                multi_dict[var] = OrderedDict()
 
         if var not in adfobj.data.ref_var_nam:
             dmsg = f"\t    WARNING: No reference data found for variable `{var}`, polar lat/lon mean plotting skipped."
@@ -201,14 +252,26 @@ def polar_map(adfobj):
                 )
             # End for
             print(f"\t    Skipping {var} - all plots already exist")
+            # (a 3-D variable's plots are named "<var>_<pressure>hpa"):
+            has_levs[var] = pres_levs if settled[0][1] != var else None
+            if multi_plots:
+                multi_case_plots(var)
             continue
         # End if
+
+        if multi_plots:
+            vres["multi_plots"] = True
 
         # Get all plot info and check existence
         plot_info = []
         all_plots_exist = True
 
         for case_idx, case_name in enumerate(case_names):
+
+            #Grab data for desired multi-plots (from yaml file)
+            if multi_plots:
+                multi_dict[var][case_name] = OrderedDict()
+
             plot_loc = Path(plot_locations[case_idx])
 
             tmp_ds = adfobj.data.load_regrid_dataset(case_name, var)
@@ -217,8 +280,17 @@ def polar_map(adfobj):
 
             has_lev = "lev" in tmp_ds.dims
 
+            if has_lev:
+                has_levs[var] = adfobj.get_basic_info("plot_press_levels")
+            else:
+                has_levs[var] = None
+
             for s in seasons:
+                if multi_plots:
+                    multi_dict[var][case_name][s] = {}
                 for hemi_type in hemi_types:
+                    if multi_plots:
+                        multi_dict[var][case_name][s][hemi_type] = {}
                     if pres_levs and has_lev: # 3-D variable & pressure levels specified
                         for pres in pres_levs:
                             plot_name = plot_loc / f"{var}_{pres}hpa_{s}_{hemi_type}_Mean.{plot_type}"
@@ -232,11 +304,12 @@ def polar_map(adfobj):
                                 'lev': pres,
                                 'exists': plot_name.is_file()
                             }
+
                             plot_info.append(info)
                             if (redo_plot is False) and info['exists']:
                                 adfobj.add_website_data(info['path'], info['var'],
                                                     info['case'], category=web_category,
-                                                    season=s, plot_type=hemi_type)
+                                                    season=s, plot_type=hemi_type,script=__file__)
                             else:
                                 all_plots_exist = False
                     elif (not has_lev): # 2-D variable
@@ -254,7 +327,7 @@ def polar_map(adfobj):
                         if (redo_plot is False) and info['exists']:
                             adfobj.add_website_data(info['path'], info['var'],
                                                   info['case'], category=web_category,
-                                                  season=s, plot_type=hemi_type)
+                                                  season=s, plot_type=hemi_type,script=__file__)
                         else:
                             all_plots_exist = False
                     if unstruct_plotting:
@@ -265,6 +338,8 @@ def polar_map(adfobj):
 
         if all_plots_exist:
             print(f"\t    Skipping {var} - all plots already exist")
+            if multi_plots:
+                multi_case_plots(var)
             continue
 
         if unstruct_plotting:
@@ -296,7 +371,7 @@ def polar_map(adfobj):
         for plot in plot_info:
             if plot['exists'] and not redo_plot:
                 continue
-                
+
             case_name = plot['case']
             case_idx = plot['case_idx']
             vres['season'] = plot['season']
@@ -459,7 +534,7 @@ def polar_map(adfobj):
             adfobj.data.log_regrid_note(
                 "polar_map", case_name, var, unstructured_plotting=unstructured
             )
-            pf.make_polar_plot(adfobj, 
+            result = pf.make_polar_plot(adfobj,
                 plot['path'], test_nicknames[case_idx], base_nickname,
                 [syear_cases[case_idx], eyear_cases[case_idx]],
                 [syear_baseline, eyear_baseline],
@@ -469,12 +544,35 @@ def polar_map(adfobj):
                 **vres
             )
 
+
+            # Keep the plotted data for the multi-case plots:
+            if multi_plots and result:
+                # (make_polar_plot keys them by the case nickname):
+                test_str = f'{test_nicknames[case_idx]} - test'
+                base_str = f'{test_nicknames[case_idx]} - base'
+                diff_str = f'{test_nicknames[case_idx]} - diff'
+                hemi_dict = multi_dict[var][case_name][plot['season']][plot['hemi']]
+                press = plot.get('lev', None)
+                if press:
+                    hemi_dict = hemi_dict.setdefault(press, {})
+                hemi_dict["m_data"] = result[test_str]
+                hemi_dict["o_data"] = result[base_str]
+                hemi_dict["diff_data"] = result[diff_str]
+            # End if
+
+
             # Add to website
             adfobj.add_website_data(
                 plot['path'], plot['var'], case_name,
                 category=web_category, season=plot['season'],
-                plot_type=plot['hemi']
+                plot_type=plot['hemi'], script=__file__
             )
+        # End for (plots)
+
+        if multi_plots:
+            multi_case_plots(var)
+        # End if
+    # End for (variables)
 
     print("  ...polar maps have been generated successfully.")
 

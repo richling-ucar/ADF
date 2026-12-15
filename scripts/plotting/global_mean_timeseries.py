@@ -64,6 +64,15 @@ def global_mean_timeseries(adfobj):
     res = adfobj.variable_defaults # will be dict of variable-specific plot preferences
     # or an empty dictionary if use_defaults was not specified in YAML.
 
+    if len(adfobj.data.case_names) > 1:
+        multi_case = True
+
+        main_site_path = adfobj.main_site_paths["main_site_path"]
+        main_site_assets_path = adfobj.main_site_paths["main_site_assets_path"]
+
+    else:
+        multi_case = False
+
     # Loop over variables
     for field in adfobj.plot_var_list:
         #Notify user of variable being plotted:
@@ -73,7 +82,11 @@ def global_mean_timeseries(adfobj):
         # to hold, so a re-run can settle it here -- before opening the
         # reference time series and every case's, and before taking the
         # global means of them, which is the whole cost of this script:
-        plot_name = plot_loc / f"{field}_GlobalMean_ANN_TimeSeries_Mean.{plot_type}"
+        if multi_case:
+            plot_name = main_site_assets_path / f"{field}_ANN_TimeSeries_GlobalMean_multi_plot.{plot_type}"
+        else:
+            plot_name = plot_loc / f"{field}_GlobalMean_ANN_TimeSeries_Mean.{plot_type}"
+        # End if
         if (not redo_plot) and plot_name.is_file():
             adfobj.debug_log(f"'{plot_name}' exists and clobber is false.")
             adfobj.add_website_data(
@@ -84,6 +97,7 @@ def global_mean_timeseries(adfobj):
                 multi_case=True,
                 plot_type="TimeSeries",
                 category=res.get(field, {}).get("category") if is_lnd else None,
+                ext="GlobalMean",
             )
             continue
         # End if
@@ -259,12 +273,13 @@ def global_mean_timeseries(adfobj):
 
         adfobj.add_website_data(
             plot_name,
-            f"{field}_GlobalMean",
+            f"{field}",
             None,
             season="ANN",
             multi_case=True,
             plot_type="TimeSeries",
             category=vres.get("category") if is_lnd else None,
+            ext="GlobalMean",
         )
 
     #Notify user that script has ended:
