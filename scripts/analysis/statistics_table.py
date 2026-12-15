@@ -177,6 +177,8 @@ def statistics_table(adf):
     table_yrs = adf.ts_yrs
     syear_cases = table_yrs["syears"]
     eyear_cases = table_yrs["eyears"]
+    num_test_cases = len(case_names)
+    test_nicknames = adf.case_nicknames["test_nicknames"]
 
     #Check if a baseline simulation is also being used:
     if not adf.get_basic_info("compare_obs"):
@@ -455,6 +457,22 @@ def statistics_table(adf):
                 _df_comp_table(adf, case_loc, case_csv, base_csv, case_name, table_prefix)
                 print("  ... Comparison table has been generated successfully")
             #End for
+
+            #With more than one test case, also make one table of every case
+            #and the baseline side by side, for the main (multi-case) website:
+            if num_test_cases > 1:
+                case_csvs = [Path(output_locs[idx]) / f"{table_prefix}_{name}.csv"
+                             for idx, name in enumerate(case_names[:-1])]
+                if all(csv in csv_list for csv in case_csvs):
+                    print("\n  Making comparison table for all cases...")
+                    nicknames = test_nicknames + [adf.case_nicknames["base_nickname"]]
+                    _df_multi_comp_table(adf, case_csvs, base_csv, case_names, nicknames,
+                                         table_prefix)
+                    print("  ... Multi-case comparison table has been generated successfully")
+                else:
+                    print("\tNot every case has a table, skipping the all-case comparison table...")
+                #End if
+            #End if
         #End if
     else:
         print(" No comparison table will be generated due to running against obs.")
@@ -543,7 +561,84 @@ def _df_comp_table(adf, output_location, case, baseline, case_name, table_prefix
     df_comp.to_csv(output_csv_file_comp, header=cols_comp, index=False)
 
     #Add comparison table dataframe to website (if enabled):
-    adf.add_website_data(df_comp, "Case Comparison", case_name, plot_type="Tables")
+    adf.add_website_data(df_comp, "case_comparison", case_name, plot_type="Tables")
+
+
+def _df_multi_comp_table(adf, case_csvs, base_csv, case_names, nicknames,
+                         table_prefix="amwg_table"):
+    """Write and post the table of every test case and the baseline side by side.
+
+    Parameters
+    ----------
+    adf : AdfDiag
+        The diagnostics object.
+    case_csvs : list of pathlib.Path
+        The test cases' tables (CSV), in case order.
+    base_csv : pathlib.Path
+        The baseline's table (CSV).
+    case_names : list of str
+        Names of the test cases, then the baseline.
+    nicknames : list of str
+        Nicknames of the test cases, then the baseline.
+    table_prefix : str, optional
+        Prefix of the table file names.
+    """
+    import pandas as pd
+
+    #The table goes in the top (multi-case) plot directory:
+    main_site_path = Path(adf.get_basic_info('cam_diag_plot_loc', required=True))
+    output_csv_file_comp = main_site_path / f"{table_prefix}_comp_all.csv"
+
+    #Create the "comparison" dataframe:
+    df_comp = pd.DataFrame(dtype=object)
+    cols_comp = ['variable', 'unit']
+
+    #Read baseline table:
+    df_base = pd.read_csv(base_csv)
+
+    #Read all test case tables and add them to the table:
+    for i, case_csv in enumerate(case_csvs):
+        df_case = pd.read_csv(case_csv)
+
+        #If no custom nicknames, shorten column name to case number
+        if nicknames[i] == case_names[i]:
+            df_comp[['variable','unit',f"case {i+1}"]] = df_case[['variable','unit','mean']]
+            cols_comp.append(f"case {i+1} (diff from baseline)")
+        #Else, name columns after nicknames
+        else:
+            df_comp[['variable','unit',f"{nicknames[i]}"]] = df_case[['variable','unit','mean']]
+            cols_comp.append(nicknames[i])
+
+    #Add baseline case to end of the table
+    if nicknames[-1] == case_names[-1]:
+        df_comp["baseline"] = df_base[['mean']]
+        cols_comp.append("baseline")
+    else:
+        df_comp[f"{nicknames[-1]} ( baseline )"] = df_base[['mean']]
+        cols_comp.append(f"{nicknames[-1]} ( baseline )")
+
+    #Format the floats:
+    for col in df_comp.columns:
+        #Ignore columns that don't contain floats
+        if (col != 'variable') and (col != "unit"):
+            if "baseline" not in col:
+
+                #Iterate over rows and check magnitude of value
+                for idx,row in enumerate(df_comp[col]):
+                    #Check if value is less than one, keep 3 non-zero decimal values
+                    #Else, keep 3 main digits, including decimal values
+                    if np.abs(df_comp[col][idx]) < 1:
+                        formatter = ".3g"
+                    else:
+                        formatter = ".3f"
+                    #Replace value in dataframe
+                    df_comp.at[idx,col]= f'{df_comp[col][idx]:{formatter}}   ({(df_comp[col][idx]-df_base["mean"][idx]):{formatter}})'
+
+    #Finally, write data to csv
+    df_comp.to_csv(output_csv_file_comp, header=cols_comp, index=False)
+
+    #Add comparison table dataframe to website (if enabled):
+    adf.add_website_data(df_comp, "Case Comparison", case_names[0], plot_type="Tables")
 
 ##############
 #END OF SCRIPT
