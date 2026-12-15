@@ -153,3 +153,89 @@ def test_find_websites_skips_copies_inside_main_website(tmp_path):
     (main / "assets").mkdir(parents=True)
     found = adf_web_rebuild.find_websites(tmp_path)
     assert found == sorted([single, main])
+
+
+def test_case_websites_beside_main_website(tmp_path):
+    # Layout where ADF leaves each case website beside main_website
+    # (diag-plot/<case>/website) instead of copying it in.
+    diag = tmp_path / "diag-plot"
+    case_a = _site(diag / "caseA_vs_caseB")
+    case_c = _site(diag / "caseC_vs_caseB")
+    main = diag / "main_website"
+    (main / "assets").mkdir(parents=True)
+    (main / "index.html").write_text(
+        "<html><body>"
+        '<a href="./caseA_vs_caseB/index.html">A</a>'
+        '<a href="./caseC_vs_caseB/index.html">C</a></body></html>'
+    )
+    assert adf_web_rebuild.case_sites(main) == [case_a, case_c]
+    # the case websites are built with main_website, not on their own
+    assert adf_web_rebuild.find_websites(tmp_path) == [main]
+    manifest = adf_web_rebuild.build(main, thumbnails=False, log=lambda *_: None)
+    plot = manifest["runs"][-1]["plots"][0]
+    assert plot["img"].startswith("../caseC_vs_caseB/website/assets/")
+
+
+def test_read_plots_multi_case_pages(tmp_path):
+    # a multi-case main website names its plot-type pages multi_case_mean_diag_*
+    web = _site(tmp_path)
+    (web / "html_img" / "mean_diag_LatLon.html").rename(
+        web / "html_img" / "multi_case_mean_diag_LatLon.html"
+    )
+    got = sorted(
+        (p["ptype"], p["var"], p["season"])
+        for p in adf_web_rebuild.read_plots(web, ["LatLon"])
+    )
+    assert got == [("LatLon", "PRECT", "ANN"), ("LatLon", "PRECT", "DJF")]
+
+
+def test_read_site_adds_unlinked_multi_case_plots(tmp_path):
+    # images no page links still reach the site, with "_multi_plot" understood
+    web = _site(tmp_path)
+    # a multi-case main website: its plot-type pages are multi_case_mean_diag_*
+    (web / "html_img" / "mean_diag_LatLon.html").rename(
+        web / "html_img" / "multi_case_mean_diag_LatLon.html"
+    )
+    (web / "assets" / "TaylorDiag_ANN_Special_Mean_multi_plot.png").write_bytes(b"png")
+    run = adf_web_rebuild.read_site(web)
+    got = sorted((p["ptype"], p["var"], p["season"]) for p in run["plots"])
+    assert ("Special", "TaylorDiag", "ANN") in got
+    assert ("LatLon", "PRECT", "DJF") in got
+    assert len(got) == 4  # linked plots are not added twice
+    assert "Special" in run["ptypes"]
+
+
+def test_case_site_skips_multi_case_copies(tmp_path):
+    # the first case's assets/ also holds the multi-case plots: not its own
+    web = _site(tmp_path)
+    (web / "assets" / "PRECT_ANN_LatLon_Mean_multi_plot.png").write_bytes(b"png")
+    (web / "assets" / "PRECT_ANN_LatLon_Extra.png").write_bytes(b"png")
+    names = {p["path"].name for p in adf_web_rebuild.read_site(web)["plots"]}
+    assert "PRECT_ANN_LatLon_Mean_multi_plot.png" not in names
+    assert "PRECT_ANN_LatLon_Extra.png" in names
+
+
+def test_fave_plots_from_recorded_config(tmp_path):
+    web = _site(tmp_path)
+    config = tmp_path / "my_config.yaml"
+    config.write_text(
+        "diag_basic_info:\n  fave_plots:\n    - LatLon:\n        - PRECT\n    - Zonal\n"
+    )
+    (web / "ADF_run_info_2026-12-15-08:00:00.md").write_text(
+        "<strong><a>Config file used</a></strong></u><br>&nbsp;"
+        f"<a style='font-size:16px;'>{config}</a><br>"
+    )
+    assert adf_web_rebuild.config_file_of(web) == config
+    msgs = []
+    manifest = adf_web_rebuild.build(web, thumbnails=False, log=msgs.append)
+    assert manifest["fave_plots"] == [
+        {"ptype": "LatLon", "vars": ["PRECT"]},
+        {"ptype": "Zonal", "vars": None},
+    ]
+    # Zonal is not in this site, so it is reported
+    assert any("Zonal" in m for m in msgs if "WARNING" in m)
+    # --config overrides; a missing file means no favourites
+    assert (
+        adf_web_rebuild.read_fave_plots(web, tmp_path / "nope.yaml", lambda *_: None)
+        == []
+    )

@@ -84,6 +84,23 @@ diag_basic_info:
     #Both are static files, so either can be copied to a web server as-is.
     website_style: classic
 
+    #Favourite plots, shown on a "Top plots" page that becomes the landing
+    #page of the modern website (website_style: modern).  List plot types;
+    #a plot type alone means all of its plots, and one followed by a list of
+    #variables means only those.  A plain variable name also matches each of
+    #its levels (U -> U_200hpa, U_850hpa).  For multi-case runs the same list
+    #is used for "All cases" and for each test case.  Plot types or variables
+    #a run does not have are skipped with a warning.  Leave it out to land on
+    #the Explorer page instead.
+    #fave_plots:
+    #  - LatLon
+    #  - Zonal:
+    #      - SWCF
+    #      - LWCF
+    #  - SHPolar:
+    #      - U_200hpa
+    #      - PRECT
+
     #Location of observational datasets:
     #Note: this only matters if "compare_obs" is true and the path
     #isn't specified in the variable defaults file.

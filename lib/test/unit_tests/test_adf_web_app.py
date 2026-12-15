@@ -47,6 +47,7 @@ def test_write_app_writes_loadable_manifest(tmp_path):
     assert (tmp_path / "index.html").is_file()
     assert (tmp_path / "app" / "adf_app.js").is_file()
     assert (tmp_path / "app" / "adf_app.css").is_file()
+    assert (tmp_path / "app" / "NCAR.gif").is_file()  # landing-page logo
     text = (tmp_path / "app" / "manifest.js").read_text(encoding="utf-8")
     body = text.split("window.ADF_DATA = ", 1)[1].rstrip().rstrip(";")
     assert json.loads(body) == manifest
@@ -94,3 +95,66 @@ def test_related_from_defaults():
         "Wind": ["U", "V"],
     }
     assert adf_web_app.related_from_defaults(None) == {}
+
+
+def test_fave_spec_nested_list():
+    raw = [
+        "LatLon",
+        {"Zonal": ["SWCF", "LWCF"]},
+        {"SHPolar": ["U_200hpa", "PRECT"]},
+        "NHPolar",
+    ]
+    entries, problems = adf_web_app.fave_spec(raw)
+    assert problems == []
+    assert entries == [
+        {"ptype": "LatLon", "vars": None},
+        {"ptype": "Zonal", "vars": ["SWCF", "LWCF"]},
+        {"ptype": "SHPolar", "vars": ["U_200hpa", "PRECT"]},
+        {"ptype": "NHPolar", "vars": None},
+    ]
+
+
+def test_fave_spec_other_forms_and_problems():
+    assert adf_web_app.fave_spec(None) == ([], [])
+    assert adf_web_app.fave_spec("LatLon") == ([{"ptype": "LatLon", "vars": None}], [])
+    entries, _ = adf_web_app.fave_spec({"LatLon": None, "Zonal": "SWCF"})
+    assert entries == [
+        {"ptype": "LatLon", "vars": None},
+        {"ptype": "Zonal", "vars": ["SWCF"]},
+    ]
+    # the same plot type twice: variables merge, "all" wins
+    entries, _ = adf_web_app.fave_spec(
+        [{"Zonal": ["SWCF"]}, {"zonal": ["LWCF", "SWCF"]}, {"LatLon": ["Q"]}, "LatLon"]
+    )
+    assert entries == [
+        {"ptype": "Zonal", "vars": ["SWCF", "LWCF"]},
+        {"ptype": "LatLon", "vars": None},
+    ]
+    entries, problems = adf_web_app.fave_spec([7, {"Zonal": {"a": 1}}, "Polar"])
+    assert entries == [{"ptype": "Polar", "vars": None}]
+    assert len(problems) == 2
+    assert adf_web_app.fave_spec(5)[0] == []
+
+
+def test_fave_matches_levels():
+    assert adf_web_app.fave_matches("U_200hpa", "U")
+    assert adf_web_app.fave_matches("U_logp", "u")
+    assert adf_web_app.fave_matches("U_200hpa", "U_200hpa")
+    assert not adf_web_app.fave_matches("U_850hpa", "U_200hpa")
+    assert not adf_web_app.fave_matches("UBOT", "U")
+    assert not adf_web_app.fave_matches("Q_TapeRecorder", "Q")
+
+
+def test_fave_unmatched():
+    runs = [
+        {
+            "plots": [
+                {"ptype": "Zonal", "var": "SWCF"},
+                {"ptype": "LatLon", "var": "U_200hpa"},
+            ]
+        }
+    ]
+    entries, _ = adf_web_app.fave_spec(
+        [{"Zonal": ["SWCF", "XYZ"]}, {"latlon": ["U"]}, "NHPolar"]
+    )
+    assert adf_web_app.fave_unmatched(entries, runs) == ["Zonal: XYZ", "NHPolar"]

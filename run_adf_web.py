@@ -58,6 +58,11 @@ def _parse_args(argv):
         " components (default: lib/adf_variable_defaults.yaml)",
     )
     parser.add_argument(
+        "--config",
+        help="ADF config file to read fave_plots (the Top plots page) from"
+        " (default: the config file each run recorded in its run info)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="list the websites and what they hold, write nothing",
@@ -99,7 +104,20 @@ def main(argv=None):
             continue
         target = site
         if args.out:
-            target = Path(args.out).resolve() / _out_name(site)
+            # A main_website whose case websites sit beside it (not inside)
+            # is copied with them, keeping the layout, so its links still work.
+            outside = [
+                sub for sub in adf_web_rebuild.case_sites(site) if site not in sub.parents
+            ]
+            if outside:
+                root = Path(args.out).resolve() / site.parent.name
+                target = root / site.name
+                for sub in outside:
+                    dest = root / sub.parent.name / sub.name
+                    print(f"  copying case website to {dest}")
+                    shutil.copytree(sub, dest, dirs_exist_ok=True)
+            else:
+                target = Path(args.out).resolve() / _out_name(site)
             print(f"  copying to {target}")
             shutil.copytree(site, target, dirs_exist_ok=True)
         try:
@@ -108,6 +126,7 @@ def main(argv=None):
                 num_procs=args.num_procs,
                 thumbnails=not args.no_thumbs,
                 defaults_file=args.defaults,
+                config_file=args.config,
             )
             print(f"  wrote {target / 'index.html'}")
         except Exception as err:  # pylint: disable=broad-exception-caught
