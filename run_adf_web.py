@@ -107,7 +107,9 @@ def main(argv=None):
             # A main_website whose case websites sit beside it (not inside)
             # is copied with them, keeping the layout, so its links still work.
             outside = [
-                sub for sub in adf_web_rebuild.case_sites(site) if site not in sub.parents
+                sub
+                for sub in adf_web_rebuild.case_sites(site)
+                if site not in sub.parents
             ]
             if outside:
                 root = Path(args.out).resolve() / site.parent.name
