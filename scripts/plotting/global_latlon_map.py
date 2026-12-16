@@ -160,7 +160,9 @@ def global_latlon_map(adfobj):
 
 def process_variable(adfobj, var, seasons, pres_levs, plot_type, redo_plot, unstruct_plotting,
                      multi_dict=None):
-    vres = adfobj.variable_defaults.get(var, {})
+    # (a copy, so that "plot_type" is not left in the variable defaults
+    # for the plotting scripts that run after this one):
+    vres = dict(adfobj.variable_defaults.get(var, {}))
     vres["plot_type"] = __name__
     vres = plot_utils.add_var_name_key_to_vres(adfobj, var, vres)
     web_category = vres.get("category", None)
