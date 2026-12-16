@@ -1655,17 +1655,27 @@ class AdfWeb(AdfObs):
                 )
                 continue
             # End if
-            site = site_of(web_data.case)
+            if web_data.multi_plot_ext and self.num_cases > 1:
+                # Multi-case map plots are registered under the first case
+                # (the classic site needs that), but they belong on the main
+                # website, in whose assets they are already saved:
+                site = "multi-case"
+                paths = self.__case_web_paths[site]
+                asset_path = Path(web_data.data)
+            else:
+                site = site_of(web_data.case)
+                paths = self.__case_web_paths[web_data.case]
+                asset_path = Path(web_data.asset_path)
+            # End if
             run = runs.setdefault(site, new_run(site))
-            paths = self.__case_web_paths[web_data.case]
             paths["assets_dir"].mkdir(parents=True, exist_ok=True)
             # Multi-case plots are saved straight into the main website's
             # assets, so only copy plots that are somewhere else:
-            if Path(web_data.data).resolve() != Path(web_data.asset_path).resolve():
-                shutil.copy(web_data.data, web_data.asset_path)
+            if Path(web_data.data).resolve() != asset_path.resolve():
+                shutil.copy(web_data.data, asset_path)
             # End if
-            thumb = adf_web_app.thumb_relpath(web_data.asset_path.name)
-            thumb_jobs.append((web_data.asset_path, Path(paths["website_dir"]) / thumb))
+            thumb = adf_web_app.thumb_relpath(asset_path.name)
+            thumb_jobs.append((asset_path, Path(paths["website_dir"]) / thumb))
             if web_data.plot_type not in run["ptypes"]:
                 run["ptypes"].append(web_data.plot_type)
             run["plots"].append(
@@ -1674,9 +1684,7 @@ class AdfWeb(AdfObs):
                     "category": self._web_category(web_data, var_defaults_dict),
                     "var": web_data.name,
                     "season": web_data.season or "plot",
-                    "img": adf_web_app.relpath(
-                        web_data.asset_path, paths["website_dir"]
-                    ),
+                    "img": adf_web_app.relpath(asset_path, paths["website_dir"]),
                     "thumb": thumb,
                 }
             )
