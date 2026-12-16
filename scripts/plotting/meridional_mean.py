@@ -66,6 +66,11 @@ def meridional_mean(adfobj):
     syear_baseline = adfobj.climo_yrs["syear_baseline"]
     eyear_baseline = adfobj.climo_yrs["eyear_baseline"]
 
+    # With more than one test case, also make the multi-case plots, from
+    # each case's plotted data, kept as [var][case][season]["Meridional"]:
+    multi_plots = len(adfobj.data.case_names) > 1
+    multi_dict = {}
+
     res = adfobj.variable_defaults # will be dict of variable-specific plot preferences
     # or an empty dictionary if use_defaults was not specified in YAML.
 
@@ -150,10 +155,14 @@ def meridional_mean(adfobj):
         print(f"\t - meridional mean plots for {var}")
 
         # Nothing to draw for this variable at all: settle it from the file
-        # names, before opening any data
+        # names, before opening any data (its multi-case plots that already
+        # exist are still added to the website)
         if _all_plots_present(
             plot_locations, adfobj.data.case_names, var, seasons, plot_type, merid_skip
         ):
+            if multi_plots:
+                _multi_case_plots(adfobj, var, res, seasons, multi_dict)
+            # End if
             continue
         # End if
 
@@ -179,6 +188,9 @@ def meridional_mean(adfobj):
 
         vres = plot_utils.add_var_name_key_to_vres(adfobj, var, vres)
         vres["plot_type"] = __name__
+        if multi_plots:
+            vres["multi_plots"] = True
+        # End if
         #Extract category (if available):
         web_category = vres.get("category", None)
 
@@ -378,7 +390,7 @@ def meridional_mean(adfobj):
                             "meridional_mean", case_name, var,
                             unstructured_plotting=vres.get("unstructured_plotting", False),
                         )
-                        pf.plot_meridional_mean_and_save(
+                        return pf.plot_meridional_mean_and_save(
                             adfobj,
                             wks,
                             case_nickname,
@@ -409,11 +421,30 @@ def meridional_mean(adfobj):
                             latbounds=slice(-5, 5), **vres,
                         )
                     # End if
+                    return None
                 # End def
 
                 # Create new plot:
                 if plot_name not in merid_skip:
-                    make_plot(plot_name, log_p=False)
+                    result = make_plot(plot_name, log_p=False)
+
+                    # Keep the plotted data for the multi-case plots:
+                    if result and multi_plots:
+                        kept = (
+                            multi_dict.setdefault(var, {})
+                            .setdefault(case_name, {})
+                            .setdefault(s, {})
+                            .setdefault("Meridional", {})
+                        )
+                        for key, label in (
+                            ("m_data", "test"), ("o_data", "base"), ("diff_data", "diff")
+                        ):
+                            check_str = f"{case_nickname} - {label}"
+                            if check_str in result:
+                                kept[key] = result[check_str]
+                            # End if
+                        # End for
+                    # End if
 
                     # Add plot to website (if enabled):
                     adfobj.add_website_data(
@@ -434,6 +465,12 @@ def meridional_mean(adfobj):
 
             # End for (seasons loop)
         # End for (case names loop)
+
+        # Multi-case plot of all cases for this variable, made now so that
+        # its data need not be kept for the rest of the variables:
+        if multi_plots:
+            _multi_case_plots(adfobj, var, res, seasons, multi_dict)
+        # End if
     # End for (variables loop)
 
     #Notify user that script has ended:
@@ -443,6 +480,46 @@ def meridional_mean(adfobj):
 #########
 # Helpers
 #########
+
+
+def _multi_case_plots(adfobj, var, res, seasons, multi_dict):
+    """
+    Make the multi-case meridional mean plots of one variable.
+
+    Seasons without every case's data are skipped, and plots that already
+    exist are just added to the website.  The variable's kept data are
+    removed from `multi_dict`.
+
+    Parameters
+    ----------
+    adfobj : AdfDiag
+        The diagnostics object.
+    var : str
+        ADF name of the variable being plotted.
+    res : dict
+        The variable defaults.
+    seasons : dict
+        The seasons being plotted, keyed by name.
+    multi_dict : dict
+        Each case's plotted data, as ``[var][case][season]["Meridional"]``.
+    """
+    print(f"\t    Generating meridional multi-case plots for {var}...")
+    # (a copy, so the variable defaults themselves are not changed):
+    mvres = dict(res.get(var, {}))
+    pf.multi_mean_plots(
+        adfobj.main_site_paths["main_site_assets_path"],
+        var,
+        "Meridional",
+        adfobj.data.case_names,
+        [adfobj.data.test_nicknames, adfobj.data.ref_nickname],
+        [adfobj.climo_yrs["syears"], adfobj.climo_yrs["eyears"]],
+        [adfobj.climo_yrs["syear_baseline"], adfobj.climo_yrs["eyear_baseline"]],
+        multi_dict.pop(var, {}),
+        mvres.get("category", None),
+        adfobj,
+        seasons=list(seasons),
+        **mvres,
+    )
 
 
 def _is_unstructured(data):

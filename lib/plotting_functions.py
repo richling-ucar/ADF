@@ -2370,6 +2370,16 @@ def plot_meridional_mean_and_save(
                 colorbar:
                 shrink: 0.4
             ```
+    - multi_plots -> if present, the plotted meridional means are returned
+      for the multi-case plots.
+
+    Returns
+    -------
+    dict or None
+        The plotted meridional means, kept for the multi-case plots, keyed by
+        ``"<case_nickname> - test"``, ``"... - base"`` and ``"... - diff"``
+        (empty unless ``multi_plots`` is in kwargs), or ``None`` if the data
+        could not be averaged.
     """
     kwargs["adfobj"] = adfobj
 
@@ -2787,7 +2797,18 @@ def plot_meridional_mean_and_save(
     # Close plots:
     plt.close()
 
-    return None
+    # Keep the plotted fields for the multi-case plots:
+    multi = {}
+    if "multi_plots" in kwargs:
+        for label, fld, xs in (
+            ("test", adata, adata[xdim]),
+            ("base", bdata, bdata[xdim]),
+            ("diff", diff, adata[xdim]),
+        ):
+            multi[f"{case_nickname} - {label}"] = {"da": fld, "lons": xs, "lats": None}
+        # End for
+    # End if
+    return multi
 
 
 #######
@@ -2989,6 +3010,7 @@ MULTI_PLOT_EXTS = {
     "NHPolar": "nh_polar_map",
     "SHPolar": "sh_polar_map",
     "Zonal": "zonal_mean",
+    "Meridional": "meridional_mean",
 }
 
 
@@ -3131,7 +3153,7 @@ def multi_map_plots(
         The test cases' start years (a list) and end years (a list).
     baseline_climo_yrs : list
         The baseline start and end years.  Not used, but kept to match
-        :func:`multi_zonal_plots`.
+        :func:`multi_mean_plots`.
     multi_dict_var : dict
         Kept plot data, as ``[case][season][ptype][key]`` or
         ``[case][season][ptype][lev][key]``, where key is "m_data",
@@ -3186,7 +3208,7 @@ def multi_map_plots(
 
     nrows = len(case_names)
     ncols = 5  # 3 plot columns with 2 spacer columns
-    grid_col_map = {0: 0, 1: 2, 2: 4}
+    grid_col_map = MULTI_GRID_COLS
     ti_font_size = 8
 
     for lev in lev_list:
@@ -3211,23 +3233,15 @@ def multi_map_plots(
             # -----------------------------
             # Figure Layout
             # -----------------------------
-            height_ratios = []
-            plot_height = 1.25 if ptype == "LatLon" else 1.0
-            for _ in range(nrows):
-                height_ratios.extend([plot_height, 0.05, 0.1])
-            height_ratios = height_ratios[:-1]
+            height_ratios = _multi_height_ratios(
+                nrows, 1.25 if ptype == "LatLon" else 1.0
+            )
 
             if ptype == "LatLon":
-                width_ratios = [1, 0.015, 1, 0.15, 1]
-                if nrows <= 2:
-                    fig_height = 2 + (2.5 * nrows)
-                elif nrows == 3:
-                    fig_height = 2.775 + (2.5 * nrows)
-                else:
-                    fig_height = 3.5 + (2.5 * nrows)
+                width_ratios = MULTI_LATLON_WIDTH_RATIOS
             else:
                 width_ratios = [2, 0.015, 2, 0.15, 2]
-                fig_height = 5 * nrows
+            fig_height = _multi_fig_height(ptype, nrows)
 
             fig = plt.figure(figsize=(16, fig_height))
             gs = gridspec.GridSpec(
@@ -3372,30 +3386,95 @@ def multi_map_plots(
     # End for (levels)
 
 
-def _multi_zonal_lev_row(fig, row_gs, lats, blats, fields, titles, **kwargs):
-    """Draw one case's latitude-pressure panels in a multi-case zonal plot.
+# Layout of the multi-case lat/lon maps, which the multi-case zonal plots
+# of variables with vertical levels copy so that the two are the same size:
+# columns are test, spacer, baseline, spacer, difference:
+MULTI_LATLON_WIDTH_RATIOS = [1, 0.015, 1, 0.15, 1]
+MULTI_GRID_COLS = {0: 0, 1: 2, 2: 4}
 
-    The test, baseline and difference panels go side by side in one row,
-    as in the other multi-case plots.  ``fields`` are the test, baseline
-    and difference zonal means, and ``titles`` the panel titles.
-    """
-    azm, bzm, diff = fields
-    cp_info = plot_utils.prep_contour_plot(azm, bzm, diff, **kwargs)
-    inner_gs = row_gs.subgridspec(nrows=1, ncols=3, wspace=0.35)
-    axes = [fig.add_subplot(inner_gs[0, col]) for col in range(3)]
-    panels = [
-        (lats, azm, "sim", "colorbar_opt"),
-        (blats, bzm, "sim", "colorbar_opt"),
-        (lats, diff, "diff", "diff_colorbar_opt"),
+
+def _multi_fig_height(ptype, nrows):
+    """Height (inches) of a 16-inch-wide multi-case figure of ``nrows`` cases."""
+    if ptype not in ("LatLon", "Zonal", "Meridional"):
+        return 5 * nrows
+    # End if
+    if nrows <= 2:
+        return 2 + (2.5 * nrows)
+    # End if
+    if nrows == 3:
+        return 2.775 + (2.5 * nrows)
+    # End if
+    return 3.5 + (2.5 * nrows)
+
+
+def _multi_height_ratios(nrows, plot_height):
+    """Grid row heights: each case's panel row, then two spacer rows."""
+    height_ratios = []
+    for _ in range(nrows):
+        height_ratios.extend([plot_height, 0.05, 0.1])
+    # End for
+    return height_ratios[:-1]
+
+
+# How the multi-case zonal and meridional mean plots differ: the plotting
+# function, the coordinate kept with the data ("lats" or "lons"), the x-axis
+# label and tick spacing (degrees), and the variable defaults' section that
+# the contour settings are read from, as in the single-case plots:
+MULTI_MEAN_SETTINGS = {
+    "Zonal": {
+        "plot": "zonal_plot",
+        "coord": "lats",
+        "xlabel": "LATITUDE",
+        "xtick": 30,
+        "plot_type": "zonal_mean",
+    },
+    "Meridional": {
+        "plot": "meridional_plot",
+        "coord": "lons",
+        "xlabel": "LONGITUDE",
+        "xtick": 60,
+        "plot_type": "meridional_mean",
+    },
+}
+
+
+def _multi_mean_plot_func(ptype):
+    """The zonal or meridional plotting function of a multi-case plot."""
+    return {"zonal_plot": zonal_plot, "meridional_plot": meridional_plot}[
+        MULTI_MEAN_SETTINGS[ptype]["plot"]
     ]
-    for ax, (plat, fld, kind, cbar_key), title in zip(axes, panels, titles):
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _multi_mean_lev_row(
+    fig, axes, fields, title_texts, ptype="Zonal", log_p=False, **kwargs
+):
+    """Draw one case's pressure panels in a multi-case zonal or meridional plot.
+
+    The test, baseline and difference panels go side by side, as on the
+    multi-case lat/lon maps: the test and baseline share the colorbar to
+    the right of the baseline panel, and the difference has its own.
+    ``fields`` are the (x coordinate, mean) of the test, baseline and
+    difference, ``ptype`` is "Zonal" (latitude-pressure) or "Meridional"
+    (longitude-pressure), and ``log_p`` puts the pressure axis on a log scale.
+    """
+    plot_func = _multi_mean_plot_func(ptype)
+    (xs, azm), (bxs, bzm), (_, diff) = fields
+    cp_info = plot_utils.prep_contour_plot(azm, bzm, diff, **kwargs)
+    panels = [
+        (xs, azm, "sim", "colorbar_opt"),
+        (bxs, bzm, "sim", "colorbar_opt"),
+        (xs, diff, "diff", "diff_colorbar_opt"),
+    ]
+    for c, (ax, (px, fld, kind, cbar_key)) in enumerate(zip(axes, panels)):
         levels = cp_info[f"levels_{kind}"]
+        img = None
         if len(np.unique(np.array(levels))) < 2:
-            zonal_plot(plat, fld, ax=ax)
+            plot_func(px, fld, ax=ax)
             ax.text(0.4, 0.4, EMPTY_MESSAGE, transform=ax.transAxes, bbox=props)
         else:
-            img, _ = zonal_plot(
-                plat,
+            img, _ = plot_func(
+                px,
                 fld,
                 ax=ax,
                 norm=cp_info[f"norm_{kind}"],
@@ -3404,14 +3483,78 @@ def _multi_zonal_lev_row(fig, row_gs, lats, blats, fields, titles, **kwargs):
                 extend=cp_info[f"extend_{kind}"],
                 **cp_info["contourf_opt"],
             )
-            fig.colorbar(img, ax=ax, location="right", pad=0.0, **cp_info[cbar_key])
         # End if
-        ax.set_title(title, loc="left")
-        ax.set_xlabel("LATITUDE")
+        ax.set_title(title_texts[c], fontsize=8, pad=6)
+        ax.tick_params(labelsize=8)
+        ax.xaxis.set_major_locator(MultipleLocator(MULTI_MEAN_SETTINGS[ptype]["xtick"]))
+        if log_p:
+            ax.set_yscale("log")
+        # End if
+        # Colorbars (the test and baseline share one), as on the lat/lon maps:
+        if c in (1, 2) and img is not None:
+            ax.apply_aspect()
+            pos = ax.get_position()
+            cbar_ax = fig.add_axes([pos.x1 + 0.01, pos.y0, 0.015, pos.height])
+            cbar = fig.colorbar(
+                img, cax=cbar_ax, orientation="vertical", **cp_info[cbar_key]
+            )
+            cbar.ax.tick_params(labelsize=8)
+            units = cp_info["units_label" if kind == "sim" else "diff_units_label"]
+            cbar.ax.set_title(units, fontsize=8, pad=5, loc="left")
+        # End if
     # End for
+    axes[0].set_ylabel("PRESSURE [hPa]", fontsize=8)
 
 
-def multi_zonal_plots(
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _multi_mean_lev_figure(
+    case_data, nicknames, title, ptype="Zonal", log_p=False, **kwargs
+):
+    """Make the multi-case zonal or meridional plot of a variable with levels.
+
+    It is laid out as the multi-case lat/lon maps are (one row of test,
+    baseline and difference panels per case), and is the same size: each
+    panel has a global map's 2:1 shape.
+    """
+    nrows = len(case_data)
+    settings = MULTI_MEAN_SETTINGS[ptype]
+    fig = plt.figure(figsize=(16, _multi_fig_height(ptype, nrows)))
+    grid = gridspec.GridSpec(
+        nrows=3 * nrows - 1,
+        ncols=5,
+        height_ratios=_multi_height_ratios(nrows, 1.25),
+        width_ratios=MULTI_LATLON_WIDTH_RATIOS,
+        figure=fig,
+    )
+    plt.suptitle(f"{title}\n", fontsize=16)
+    plt.subplots_adjust(top=0.825, hspace=0.2)
+    for r in range(nrows):
+        axes = [fig.add_subplot(grid[r * 3, MULTI_GRID_COLS[c]]) for c in range(3)]
+        for ax in axes:
+            ax.set_box_aspect(0.5)  # the shape of a global lat/lon map
+        # End for
+        _multi_mean_lev_row(
+            fig,
+            axes,
+            [
+                (case_data[r][key][settings["coord"]], case_data[r][key]["da"])
+                for key in ("m_data", "o_data", "diff_data")
+            ],
+            [nicknames[0][r], nicknames[1], "Difference"],
+            ptype=ptype,
+            log_p=log_p,
+            **kwargs,
+        )
+        if r == nrows - 1:
+            for ax in axes:
+                ax.set_xlabel(settings["xlabel"], fontsize=8)
+            # End for
+        # End if
+    # End for
+    return fig
+
+
+def multi_mean_plots(
     wks,
     var,
     ptype,
@@ -3425,14 +3568,17 @@ def multi_zonal_plots(
     seasons=None,
     **kwargs,
 ):
-    """Plot the zonal means of every test case against the baseline in one figure.
+    """Plot the zonal (or meridional) means of every test case against the
+    baseline in one figure.
 
     For a variable without vertical levels, the figure has a summary panel
     with every case and the baseline (and their differences below it),
     then one panel per case.  For a variable with vertical levels, it has
-    one row of latitude-pressure panels (test, baseline, difference) per
-    case.  The plotted data are those kept by
-    :func:`plot_zonal_mean_and_save` for each case.
+    one row of latitude-pressure (or longitude-pressure) panels (test,
+    baseline, difference) per case, laid out as the multi-case lat/lon maps
+    are, on a linear and a log pressure axis.  The plotted data are those
+    kept by :func:`plot_zonal_mean_and_save` (or
+    :func:`plot_meridional_mean_and_save`) for each case.
 
     Parameters
     ----------
@@ -3441,7 +3587,7 @@ def multi_zonal_plots(
     var : str
         Variable name.
     ptype : str
-        Plot type, ``"Zonal"``.
+        Plot type, ``"Zonal"`` or ``"Meridional"``.
     case_names : list of str
         Test case names.
     nicknames : list
@@ -3470,8 +3616,14 @@ def multi_zonal_plots(
     None
         Saves the plots and adds them to the website.
     """
-    # Only the variable defaults are wanted for the contour settings:
+    # Only the variable defaults are wanted for the contour settings, read
+    # as the single-case plots read them (from their "zonal_mean" or
+    # "meridional_mean" section, if the variable has one):
+    settings = MULTI_MEAN_SETTINGS[ptype]
+    plot_func = _multi_mean_plot_func(ptype)
+    xkey = settings["coord"]
     kwargs.pop("levs", None)
+    kwargs["plot_type"] = settings["plot_type"]
 
     nsim = len(case_names)
     ncols = 2
@@ -3486,13 +3638,32 @@ def multi_zonal_plots(
     plot_seasons = _multi_plot_seasons(multi_dict_var, case_names, seasons)
 
     for season in plot_seasons:
-        plot_file = _multi_plot_needed(
-            adfobj, wks, var, ptype, season, case_names, web_category
-        )
-        if plot_file is None:
+        case_data = _multi_case_data(multi_dict_var, case_names, season, ptype)
+        has_lev = case_data is not None and "lev" in case_data[0]["m_data"]["da"].dims
+
+        # A variable with vertical levels also gets a log-pressure plot,
+        # named like the single-case one ("<var>_logp").  Its earlier plot
+        # is also added to the website when no case kept data this time:
+        logp_name = f"{var}_logp"
+        names = [var]
+        if (
+            has_lev
+            or (Path(wks) / multi_plot_file_name(logp_name, season, ptype)).is_file()
+        ):
+            names.append(logp_name)
+        # End if
+        plot_files = {}
+        for name in names:
+            plot_file = _multi_plot_needed(
+                adfobj, wks, name, ptype, season, case_names, web_category
+            )
+            if plot_file is not None:
+                plot_files[name] = plot_file
+            # End if
+        # End for
+        if not plot_files:
             continue
         # End if
-        case_data = _multi_case_data(multi_dict_var, case_names, season, ptype)
         if case_data is None:
             print(
                 f"\t    Skipping multi-case {ptype} plot for {var}, {season}:"
@@ -3502,48 +3673,28 @@ def multi_zonal_plots(
             continue
         # End if
 
-        has_lev = "lev" in case_data[0]["m_data"]["da"].dims
-
         if has_lev:
-            # One row of latitude-pressure panels (test, baseline,
-            # difference) for each case:
-            fig_height = (4.5 * nsim) + 1.2
-            fig = plt.figure(figsize=(20, fig_height))
-            # Keep 1.2 inches above the top row for the suptitle and the
-            # two-line panel titles, and room between rows for the next
-            # row's titles:
-            outer_gs = fig.add_gridspec(
-                nrows=nsim, ncols=1, top=1 - 1.2 / fig_height, hspace=0.45
-            )
-            for r in range(nsim):
-                m_data = case_data[r]["m_data"]
-                o_data = case_data[r]["o_data"]
-                titles = [
-                    r"$\mathbf{Test}:$"
-                    + f"{nicknames[0][r]}\nyears: "
-                    + f"{case_climo_yrs[0][r]}-{case_climo_yrs[-1][r]}",
-                    r"$\mathbf{Baseline}:$"
-                    + f"{nicknames[1]}\nyears: "
-                    + f"{baseline_climo_yrs[0]}-{baseline_climo_yrs[-1]}",
-                    r"$\mathbf{Test} - \mathbf{Baseline}$",
-                ]
-                _multi_zonal_lev_row(
-                    fig,
-                    outer_gs[r],
-                    m_data["lats"],
-                    o_data["lats"],
-                    (m_data["da"], o_data["da"], case_data[r]["diff_data"]["da"]),
-                    titles,
+            # One row of pressure panels (test, baseline, difference) for
+            # each case, on a linear and a log pressure axis:
+            for name, plot_file in plot_files.items():
+                log_p = name == logp_name
+                fig = _multi_mean_lev_figure(
+                    case_data,
+                    nicknames,
+                    f"All Case Comparison for {var}: {season}"
+                    + (" (log pressure)" if log_p else ""),
+                    ptype=ptype,
+                    log_p=log_p,
                     **kwargs,
                 )
+                fig.savefig(plot_file, bbox_inches="tight", dpi=300)
+                plt.close(fig)
+                _add_multi_plot_to_website(
+                    adfobj, plot_file, name, case_names[0], ptype, season, web_category
+                )
             # End for
-            fig.suptitle(
-                f"All Case Comparison for {var}: {season}",
-                fontsize=16,
-                y=1 - 0.15 / fig_height,
-                va="top",
-            )
-        else:
+        elif var in plot_files:
+            plot_file = plot_files[var]
             # A summary panel of every case, then one panel per case:
             fig = plt.figure(figsize=(17, (4 * (1 + nrows_bottom)) + 0.15))
             outer_gs = fig.add_gridspec(
@@ -3560,8 +3711,8 @@ def multi_zonal_plots(
             ax_summary_diff = fig.add_subplot(summary_gs[1], sharex=ax_summary_main)
 
             o_data = case_data[0]["o_data"]
-            zonal_plot(
-                o_data["lats"],
+            plot_func(
+                o_data[xkey],
                 o_data["da"],
                 ax=ax_summary_main,
                 color="k",
@@ -3582,7 +3733,7 @@ def multi_zonal_plots(
             diff_vals = []
             for r in range(nsim):
                 azm = case_data[r]["m_data"]["da"]
-                lats = case_data[r]["m_data"]["lats"]
+                xs = case_data[r]["m_data"][xkey]
                 diff = case_data[r]["diff_data"]["da"]
                 case_label = (
                     r"$\mathbf{Test}:$"
@@ -3591,15 +3742,15 @@ def multi_zonal_plots(
                 )
 
                 # Summary panels:
-                zonal_plot(
-                    lats,
+                plot_func(
+                    xs,
                     azm,
                     ax=ax_summary_main,
                     color=case_colors[r],
                     zorder=100,
                     label=case_label,
                 )
-                zonal_plot(lats, diff, ax=ax_summary_diff, color=case_colors[r])
+                plot_func(xs, diff, ax=ax_summary_diff, color=case_colors[r])
                 summ_vals.extend([float(azm.min()), float(azm.max())])
                 diff_vals.extend([float(diff.min()), float(diff.max())])
 
@@ -3609,16 +3760,16 @@ def multi_zonal_plots(
                 )
                 ax_main = fig.add_subplot(inner_gs[0])
                 ax_diff = fig.add_subplot(inner_gs[1], sharex=ax_main)
-                zonal_plot(
-                    lats,
+                plot_func(
+                    xs,
                     azm,
                     ax=ax_main,
                     color=case_colors[r],
                     zorder=100,
                     label=case_label,
                 )
-                zonal_plot(
-                    o_data["lats"],
+                plot_func(
+                    o_data[xkey],
                     o_data["da"],
                     ax=ax_main,
                     color="k",
@@ -3626,7 +3777,7 @@ def multi_zonal_plots(
                     alpha=0.55,
                     label=base_label,
                 )
-                zonal_plot(lats, diff, ax=ax_diff, color="k")
+                plot_func(xs, diff, ax=ax_diff, color="k")
                 ax_diff.set_title(
                     r"$\mathbf{Test} - \mathbf{Baseline}$", loc="left", fontsize=10
                 )
@@ -3654,12 +3805,12 @@ def multi_zonal_plots(
                 frameon=False,
                 fontsize=9,
             )
+
+            fig.savefig(plot_file, bbox_inches="tight", dpi=300)
+            plt.close(fig)
+
+            _add_multi_plot_to_website(
+                adfobj, plot_file, var, case_names[0], ptype, season, web_category
+            )
         # End if
-
-        fig.savefig(plot_file, bbox_inches="tight", dpi=300)
-        plt.close(fig)
-
-        _add_multi_plot_to_website(
-            adfobj, plot_file, var, case_names[0], ptype, season, web_category
-        )
     # End for (seasons)

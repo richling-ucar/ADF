@@ -684,6 +684,7 @@ class AdfWeb(AdfObs):
             "sh_polar_map": "SHPolar",
             "zonal_mean": "Zonal",
             "meridional": "Meridional",
+            "meridional_mean": "Meridional",
             "global_latlon_vect_map": "LatLon_Vector",
             "tape_recorder": "Special",
             "cam_taylor_diagram": "Special",
@@ -699,6 +700,7 @@ class AdfWeb(AdfObs):
             "Special",
             "LatLon",
             "Zonal",
+            "Meridional",
             "NHPolar",
             "SHPolar",
         ]

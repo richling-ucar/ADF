@@ -452,7 +452,7 @@ def zonal_mean(adfobj):
             print(f"\t    Generating zonal multi-case plots for {var}...")
             # (a copy, so the variable defaults themselves are not changed):
             mvres = dict(res.get(var, {}))
-            pf.multi_zonal_plots(
+            pf.multi_mean_plots(
                                 adfobj.main_site_paths["main_site_assets_path"],
                                 var,
                                 "Zonal",

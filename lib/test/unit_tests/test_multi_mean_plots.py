@@ -1,0 +1,228 @@
+"""The multi-case zonal and meridional mean plots of a variable with levels.
+
+They are laid out as, and are the same size as, the multi-case lat/lon maps
+(a row of test, baseline and difference panels per case, each with a global
+map's 2:1 shape), on a linear and (like the single-case "<var>_logp" plot) a
+log pressure axis, with the contour levels of the variable defaults'
+"zonal_mean" (or "meridional_mean") section.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest  # pylint: disable=import-error
+
+np = pytest.importorskip("numpy")
+xr = pytest.importorskip("xarray")
+mpl = pytest.importorskip("matplotlib")
+mpl.use("Agg")
+plt = pytest.importorskip("matplotlib.pyplot")
+pytest.importorskip("cartopy")
+
+sys.path.append(str(Path(__file__).parents[2]))
+
+# pylint: disable=import-error,wrong-import-position
+import plotting_functions as pf  # noqa: E402
+
+# pylint: enable=import-error,wrong-import-position
+
+LAT = np.linspace(-88.5, 88.5, 60)
+LON = np.linspace(0, 357.5, 72)
+LEV = np.array([10.0, 100.0, 200.0, 500.0, 850.0, 1000.0])
+CASES = ["case_a", "case_b"]
+SEASON = "ANN"
+
+
+class _Adf:
+    """The bits of AdfDiag the multi-case plots use."""
+
+    def __init__(self):
+        self.web = []
+
+    def debug_log(self, msg):
+        """Ignore debug messages."""
+
+    @staticmethod
+    def get_basic_info(name):
+        """No basic settings (so redo_plot is off)."""
+        del name
+
+    def add_website_data(self, plot_file, web_name, case_name, **kwargs):
+        """Keep what is added to the website."""
+        del case_name
+        self.web.append((Path(plot_file).name, web_name, kwargs.get("multi_case")))
+
+
+def _zonal(offset):
+    """A lev/lat zonal mean, in K."""
+    vals = 200 + offset + 80 * np.cos(np.deg2rad(LAT))[None] * (LEV[:, None] / 1000)
+    return xr.DataArray(
+        vals, dims=("lev", "lat"), coords={"lev": LEV, "lat": LAT}, attrs={"units": "K"}
+    )
+
+
+def _meridional(offset):
+    """A lev/lon meridional mean, in K."""
+    vals = 250 + offset + 10 * np.sin(np.deg2rad(LON))[None] * (LEV[:, None] / 1000)
+    return xr.DataArray(
+        vals, dims=("lev", "lon"), coords={"lev": LEV, "lon": LON}, attrs={"units": "K"}
+    )
+
+
+def _multi_dict(ptype="Zonal"):
+    make, key, coord = {
+        "Zonal": (_zonal, "lats", LAT),
+        "Meridional": (_meridional, "lons", LON),
+    }[ptype]
+    base = make(0)
+    out = {}
+    for i, case in enumerate(CASES):
+        test = make(1 + i)
+        out[case] = {
+            SEASON: {
+                ptype: {
+                    "m_data": {"da": test, key: coord},
+                    "o_data": {"da": base, key: coord},
+                    "diff_data": {"da": test - base, key: coord},
+                }
+            }
+        }
+    return out
+
+
+@pytest.fixture(name="figs")
+def _figs(monkeypatch):
+    """Keep each figure the plotting function closes, to look at afterwards."""
+    kept = []
+    monkeypatch.setattr(plt, "close", kept.append)
+    yield kept
+    plt.close("all")
+
+
+def _plot(tmp_path, ptype="Zonal", **vres):
+    adf = _Adf()
+    pf.multi_mean_plots(
+        tmp_path,
+        "T",
+        ptype,
+        CASES,
+        [["A", "B"], "Base"],
+        [[1, 1], [10, 10]],
+        [1, 10],
+        _multi_dict(ptype),
+        "State",
+        adf,
+        seasons=[SEASON],
+        **vres,
+    )
+    return adf
+
+
+def _panels(fig):
+    """The contour panels (not the colorbars), row by row."""
+    return [a for a in fig.axes if a.get_box_aspect() == 0.5]
+
+
+def test_linear_and_log_pressure_plots(tmp_path, figs):
+    """Both plots are made and added to the website, the second on a log axis."""
+    adf = _plot(tmp_path)
+    assert (tmp_path / "T_ANN_Zonal_Mean_multi_plot.png").is_file()
+    assert (tmp_path / "T_logp_ANN_Zonal_Mean_multi_plot.png").is_file()
+    assert [w[1] for w in adf.web] == ["T", "T_logp"]
+    assert all(w[2] for w in adf.web)
+    linear, log = figs
+    assert {a.get_yscale() for a in _panels(linear)} == {"linear"}
+    assert {a.get_yscale() for a in _panels(log)} == {"log"}
+
+
+def test_same_size_as_latlon_maps(tmp_path, figs):
+    """The figure is the multi-case lat/lon maps' size, with one row of three
+    2:1 panels per case."""
+    _plot(tmp_path)
+    fig = figs[0]
+    assert len(_panels(fig)) == 3 * len(CASES)
+    assert list(fig.get_size_inches()) == pytest.approx(
+        [
+            16,
+            pf._multi_fig_height("LatLon", len(CASES)),
+        ]  # pylint: disable=protected-access
+    )
+    # Two colorbars per row: the test and baseline share one:
+    assert len(fig.axes) == 5 * len(CASES)
+
+
+def test_levels_from_zonal_mean_section(tmp_path, figs):
+    """The "zonal_mean" contour settings are used, as in the single-case plot,
+    even if another plotting script left its own "plot_type" behind."""
+    _plot(
+        tmp_path,
+        plot_type="global_latlon_map",
+        contour_levels_range=[0, 400, 100],
+        zonal_mean={
+            "contour_levels_range": [180, 305, 5],
+            "diff_contour_linspace": [-3, 3, 13],
+        },
+    )
+    test_ax, _, diff_ax = _panels(figs[0])[:3]
+    assert test_ax.collections[0].levels[0] == pytest.approx(180)
+    assert test_ax.collections[0].levels[-1] == pytest.approx(300)
+    assert list(diff_ax.collections[0].levels[[0, -1]]) == pytest.approx([-3, 3])
+
+
+def test_existing_logp_plot_added_without_data(tmp_path):
+    """A log-pressure plot made earlier is added to the website when no case
+    kept data (its single-case plots already existed and were not redone)."""
+    for name in ("T", "T_logp"):
+        (tmp_path / f"{name}_ANN_Zonal_Mean_multi_plot.png").touch()
+    adf = _Adf()
+    pf.multi_mean_plots(
+        tmp_path,
+        "T",
+        "Zonal",
+        CASES,
+        [["A", "B"], "Base"],
+        [[1, 1], [10, 10]],
+        [1, 10],
+        {},
+        "State",
+        adf,
+        seasons=[SEASON],
+    )
+    assert [w[1] for w in adf.web] == ["T", "T_logp"]
+
+
+def test_meridional_plots(tmp_path, figs):
+    """The multi-case meridional plots are made the same way, against
+    longitude, and added to the website as meridional mean plots."""
+    adf = _plot(tmp_path, ptype="Meridional")
+    assert (tmp_path / "T_ANN_Meridional_Mean_multi_plot.png").is_file()
+    assert (tmp_path / "T_logp_ANN_Meridional_Mean_multi_plot.png").is_file()
+    assert [w[1] for w in adf.web] == ["T", "T_logp"]
+    linear, log = figs
+    assert list(linear.get_size_inches()) == pytest.approx(
+        [
+            16,
+            pf._multi_fig_height("LatLon", len(CASES)),
+        ]  # pylint: disable=protected-access
+    )
+    assert len(_panels(linear)) == 3 * len(CASES)
+    assert {a.get_yscale() for a in _panels(log)} == {"log"}
+    assert _panels(linear)[-1].get_xlabel() == "LONGITUDE"
+
+
+def test_meridional_levels_from_meridional_mean_section(tmp_path, figs):
+    """The meridional plots read the "meridional_mean" contour settings."""
+    _plot(
+        tmp_path,
+        ptype="Meridional",
+        plot_type="zonal_mean",
+        zonal_mean={"contour_levels_range": [0, 400, 100]},
+        meridional_mean={
+            "contour_levels_range": [240, 262, 2],
+            "diff_contour_linspace": [-4, 4, 9],
+        },
+    )
+    test_ax, _, diff_ax = _panels(figs[0])[:3]
+    assert test_ax.collections[0].levels[0] == pytest.approx(240)
+    assert test_ax.collections[0].levels[-1] == pytest.approx(260)
+    assert list(diff_ax.collections[0].levels[[0, -1]]) == pytest.approx([-4, 4])
