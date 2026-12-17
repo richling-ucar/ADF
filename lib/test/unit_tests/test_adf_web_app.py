@@ -9,10 +9,11 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-import adf_web_app  # noqa: E402  pylint: disable=wrong-import-position
+import adf_web_app  # noqa: E402  pylint: disable=wrong-import-position,import-error
 
 
 def test_thumb_relpath():
+    """Thumbnails are JPEG copies in the thumbs folder, spaces kept."""
     assert adf_web_app.thumb_relpath("PRECT_ANN_LatLon_Mean.png") == (
         "thumbs/PRECT_ANN_LatLon_Mean.jpg"
     )
@@ -22,6 +23,7 @@ def test_thumb_relpath():
 
 
 def test_table_entry_formats_like_classic():
+    """Table entries format numbers as the classic website does."""
     pd = pytest.importorskip("pandas")
     df = pd.DataFrame({"variable": ["TS", "PRECT"], "mean": [288.123456, 3.1e-08]})
     entry = adf_web_app.table_entry("Case Comparison", df)
@@ -31,6 +33,7 @@ def test_table_entry_formats_like_classic():
 
 
 def test_prefix_run_does_not_modify_input():
+    """Prefixing a run's paths returns a copy and leaves the input alone."""
     run = {"id": "c1", "plots": [{"img": "assets/a.png", "thumb": "thumbs/a.jpg"}]}
     new = adf_web_app.prefix_run(run, "c1")
     assert new["plots"][0] == {"img": "c1/assets/a.png", "thumb": "c1/thumbs/a.jpg"}
@@ -38,6 +41,7 @@ def test_prefix_run_does_not_modify_input():
 
 
 def test_write_app_writes_loadable_manifest(tmp_path):
+    """The app files are written, with a manifest that loads back as JSON."""
     manifest = {"title": "CAM Diagnostics", "runs": [], "links": [], "seasons": []}
     adf_web_app.write_app(tmp_path, manifest)
     assert (tmp_path / "index.html").is_file()
@@ -50,6 +54,7 @@ def test_write_app_writes_loadable_manifest(tmp_path):
 
 
 def test_make_thumbnails(tmp_path):
+    """Thumbnails are scaled, flattened onto white, and not remade when current."""
     image = pytest.importorskip("PIL.Image")
     src = tmp_path / "plot.png"
     image.new("RGBA", (2000, 1000), (10, 20, 30, 0)).save(src)
@@ -68,6 +73,7 @@ def test_make_thumbnails(tmp_path):
 
 
 def test_make_thumbnails_reports_broken_images(tmp_path):
+    """Images that can't be read are reported, not raised."""
     pytest.importorskip("PIL")
     bad = tmp_path / "bad.png"
     bad.write_text("not an image")
@@ -75,6 +81,7 @@ def test_make_thumbnails_reports_broken_images(tmp_path):
 
 
 def test_related_from_defaults():
+    """Vector pairs in the variable defaults become related-variable groups."""
     defaults = {
         "U": {"vector_pair": "V", "vector_name": "Wind"},
         "V": {"vector_pair": "U", "vector_name": "Wind"},

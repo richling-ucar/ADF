@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-import adf_web_rebuild  # noqa: E402  pylint: disable=wrong-import-position
+import adf_web_rebuild  # noqa: E402  pylint: disable=wrong-import-position,import-error
 
 # Minimal pages with the markup the classic templates write.
 INDEX = """<html><body><div class="header"><h1> CAM Diagnostics</h1>
@@ -39,7 +39,8 @@ def _site(root):
     (web / "html_table").mkdir()
     (web / "index.html").write_text(INDEX)
     season_links = "\n".join(
-        f'<div class="grid-item"><a href="../html_img/plot_page_PRECT_{s}_LatLon_Mean.html">{s}</a></div>'
+        '<div class="grid-item">'
+        f'<a href="../html_img/plot_page_PRECT_{s}_LatLon_Mean.html">{s}</a></div>'
         for s in ("ANN", "DJF")
     )
     for s in ("ANN", "DJF"):
@@ -59,7 +60,10 @@ def _site(root):
     (web / "assets" / ts_img).write_bytes(b"png")
     (web / "html_img" / "plot_page_TS_GlobalMean_ANN_TimeSeries_Mean.html").write_text(
         PLOT_PAGE.format(
-            links='<div class="grid-item"><a href="../html_img/plot_page_TS_GlobalMean_ANN_TimeSeries_Mean.html">ANN</a></div>',
+            links=(
+                '<div class="grid-item"><a href="../html_img/'
+                'plot_page_TS_GlobalMean_ANN_TimeSeries_Mean.html">ANN</a></div>'
+            ),
             img=ts_img,
         )
     )
@@ -75,6 +79,7 @@ def _site(root):
 
 
 def test_read_site(tmp_path):
+    """A classic website is read back into plots, tables and run info."""
     run = adf_web_rebuild.read_site(_site(tmp_path))
     assert run["test"] == {"name": "caseA", "years": "1 - 5"}
     assert run["base"] == {"name": "caseB", "years": "6 - 10"}
@@ -99,6 +104,7 @@ def test_read_site(tmp_path):
 
 
 def test_plots_from_assets_fallback(tmp_path):
+    """Without plot pages, plots are found from the asset file names."""
     web = _site(tmp_path)
     for page in (web / "html_img").glob("*.html"):
         page.unlink()
@@ -116,6 +122,7 @@ def test_plots_from_assets_fallback(tmp_path):
 
 
 def test_build_keeps_classic_home_page(tmp_path):
+    """Building keeps the classic home page, also on a second build."""
     web = _site(tmp_path)
     manifest = adf_web_rebuild.build(web, thumbnails=False, log=lambda *_: None)
     assert (web / adf_web_rebuild.CLASSIC_INDEX).read_text() == INDEX
@@ -139,6 +146,7 @@ def test_build_keeps_classic_home_page(tmp_path):
 
 
 def test_find_websites_skips_copies_inside_main_website(tmp_path):
+    """Case website copies inside a main website are not listed twice."""
     single = _site(tmp_path / "run1")
     main = tmp_path / "multi" / "main_website"
     _site(main / "caseA")  # copy of a case website inside the main website
