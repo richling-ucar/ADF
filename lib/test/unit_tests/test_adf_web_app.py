@@ -30,6 +30,15 @@ def test_table_entry_formats_like_classic():
     assert entry["name"] == "Case Comparison"
     assert entry["columns"] == ["variable", "mean"]
     assert entry["rows"] == [["TS", "288.123"], ["PRECT", "3.1e-08"]]
+    assert "case" not in entry
+
+
+def test_table_entry_keeps_case():
+    """A test minus baseline table keeps its case, to tell it from the others."""
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"variable": ["TS"], "diff": [0.5]})
+    entry = adf_web_app.table_entry("case_comparison", df, case="case.351")
+    assert entry["case"] == "case.351"
 
 
 def test_prefix_run_does_not_modify_input():
