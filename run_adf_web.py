@@ -6,6 +6,10 @@ Reads the plots and tables out of an existing ADF ``website`` (or
 multi-case ``main_website``) folder and writes the single-page site next
 to them.  No model data and no ADF run are needed, only the website folder.
 
+Websites that ADF itself wrote with ``website_style: modern`` are skipped:
+they already are the new website, and their manifest holds more than the
+pages do, so rebuilding them would lose information.
+
 Examples::
 
     # one website, in place (the classic home page is kept as index_classic.html)
@@ -90,9 +94,16 @@ def main(argv=None):
     if not sites:
         return 1
 
-    failures = 0
+    failures = skipped = 0
     for site in sites:
         print(f"\n{site}")
+        if adf_web_rebuild.built_by_adf(site):
+            print(
+                "  skipped: ADF already wrote this website in the new style"
+                " (website_style: modern); open its index.html as it is."
+            )
+            skipped += 1
+            continue
         if args.dry_run:
             subs = adf_web_rebuild.case_sites(site)
             for sub in [site] + subs:
@@ -135,10 +146,12 @@ def main(argv=None):
             # One unreadable website should not stop the others.
             print(f"  ERROR: {type(err).__name__}: {err}")
             failures += 1
+    note = f", {skipped} skipped (already new style)" if skipped else ""
     if args.dry_run:
-        print(f"\nDone: {len(sites)} website(s) checked, nothing written.")
+        print(f"\nDone: {len(sites)} website(s) checked{note}, nothing written.")
     else:
-        print(f"\nDone: {len(sites) - failures} of {len(sites)} website(s) built.")
+        built = len(sites) - failures - skipped
+        print(f"\nDone: {built} of {len(sites)} website(s) built{note}.")
     return 1 if failures else 0
 
 

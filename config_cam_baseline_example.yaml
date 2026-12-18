@@ -77,21 +77,28 @@ diag_basic_info:
 
     #Which website to build (assumed "classic" if missing):
     #  classic -> the original multi-page website.
-    #  modern  -> one page with a variable sidebar, thumbnail gallery and grid,
-    #             a full-screen viewer and side-by-side/swipe/blink comparison.
+    #  modern  -> one page that opens on a home page (the cases, their years and a
+    #             link to each plot type), with an Explorer of the plots by plot
+    #             type and variable category (and a "Top plots" tab, see
+    #             "fave_plots" below), a full-screen viewer, side-by-side/swipe/blink
+    #             comparison, and a mosaic for collecting plots to download.
     #             It also writes a "thumbs/" folder of small JPEG copies of the plots
     #             (made with Pillow, using "num_procs" processes).
+    #             An older run's classic website can be turned into the modern one
+    #             without rerunning the ADF: ./run_adf_web.py <diag-plot folder>
     #Both are static files, so either can be copied to a web server as-is.
     website_style: classic
 
-    #Favourite plots, shown on a "Top plots" page that becomes the landing
-    #page of the modern website (website_style: modern).  List plot types;
-    #a plot type alone means all of its plots, and one followed by a list of
-    #variables means only those.  A plain variable name also matches each of
-    #its levels (U -> U_200hpa, U_850hpa).  For multi-case runs the same list
+    #Favourite plots for the modern website (website_style: modern).  They
+    #are shown in a "Top plots" tab, the first tab of the Explorer page, and
+    #the website's home page links to it.  List plot types; a plot type
+    #alone means all of its plots, and one followed by a list of variables
+    #means only those.  A plain variable name also matches each of its
+    #levels and displays (U -> U_200hpa, U_850hpa, U_logp); a name with a
+    #level (U_200hpa) matches only itself.  For multi-case runs the same list
     #is used for "All cases" and for each test case.  Plot types or variables
-    #a run does not have are skipped with a warning.  Leave it out to land on
-    #the Explorer page instead.
+    #a run does not have are skipped with a warning.  Leave it out for no
+    #Top plots tab.
     #fave_plots:
     #  - LatLon
     #  - Zonal:

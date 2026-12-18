@@ -28,6 +28,35 @@ DEFAULTS_FILE = Path(__file__).parent / "adf_variable_defaults.yaml"
 CLASSIC_INDEX = "index_classic.html"
 
 
+def built_by_adf(website_dir):
+    """
+    Return True if ADF itself wrote this website in the modern style.
+
+    ADF run with ``website_style: modern`` writes ``app/manifest.js`` from
+    the plots it registered, with categories, years and tables that the
+    classic pages do not hold.  Rebuilding such a site from its pages
+    would replace that manifest with a poorer one, so it is left alone.
+    A site this module built from a classic one also has
+    ``app/manifest.js``, but keeps its classic home page as
+    :data:`CLASSIC_INDEX`, so it can be rebuilt again.
+
+    Parameters
+    ----------
+    website_dir : str or pathlib.Path
+        Website directory.
+
+    Returns
+    -------
+    bool
+        True when the site has ``app/manifest.js`` but no
+        :data:`CLASSIC_INDEX`.
+    """
+    website_dir = Path(website_dir)
+    return (website_dir / "app" / "manifest.js").is_file() and not (
+        website_dir / CLASSIC_INDEX
+    ).is_file()
+
+
 class _Tokens(HTMLParser):
     """
     Flatten an HTML page into the few things the classic pages encode.
@@ -525,8 +554,19 @@ def build(
     -------
     dict
         The manifest that was written.
+
+    Raises
+    ------
+    ValueError
+        If ADF itself wrote the website in the modern style (see
+        :func:`built_by_adf`); nothing is written.
     """
     website_dir = Path(website_dir).resolve()
+    if built_by_adf(website_dir):
+        raise ValueError(
+            f"{website_dir} was written by ADF with website_style: modern;"
+            " rebuilding it would replace its manifest with a poorer one."
+        )
     index = website_dir / "index.html"
     if not (website_dir / "app" / "manifest.js").is_file() and index.is_file():
         # First rebuild: keep the classic home page.

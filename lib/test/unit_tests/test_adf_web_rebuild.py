@@ -1,12 +1,20 @@
 """Tests for lib/adf_web_rebuild.py: reading classic ADF websites back."""
 
+import importlib.util
 import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 import adf_web_rebuild  # noqa: E402  pylint: disable=wrong-import-position,import-error
+
+#: The command-line tool, at the top of the repository.
+RUN_ADF_WEB = os.path.join(
+    os.path.dirname(__file__), "..", "..", "..", "run_adf_web.py"
+)
 
 # Minimal pages with the markup the classic templates write.
 INDEX = """<html><body><div class="header"><h1> CAM Diagnostics</h1>
@@ -239,3 +247,46 @@ def test_fave_plots_from_recorded_config(tmp_path):
         adf_web_rebuild.read_fave_plots(web, tmp_path / "nope.yaml", lambda *_: None)
         == []
     )
+
+
+def _adf_modern_site(path):
+    """A website as ADF writes it with website_style: modern."""
+    (path / "app").mkdir(parents=True)
+    (path / "assets").mkdir()
+    (path / "index.html").write_text("<html>app/adf_app.js</html>")
+    (path / "app" / "manifest.js").write_text("window.ADF_DATA = {};\n")
+    return path
+
+
+def test_built_by_adf(tmp_path):
+    """Only a modern site without a kept classic home page counts."""
+    web = _site(tmp_path / "classic")
+    assert not adf_web_rebuild.built_by_adf(web)
+    adf_web_rebuild.build(web, thumbnails=False, log=lambda *_: None)
+    # rebuilt from classic pages: has a manifest, but keeps index_classic.html
+    assert not adf_web_rebuild.built_by_adf(web)
+    assert adf_web_rebuild.built_by_adf(_adf_modern_site(tmp_path / "modern"))
+
+
+def test_build_refuses_site_written_by_adf(tmp_path):
+    """build() leaves a site ADF wrote in the modern style untouched."""
+    web = _adf_modern_site(tmp_path / "website")
+    with pytest.raises(ValueError, match="website_style: modern"):
+        adf_web_rebuild.build(web, thumbnails=False, log=lambda *_: None)
+    assert (web / "app" / "manifest.js").read_text() == "window.ADF_DATA = {};\n"
+    assert not (web / adf_web_rebuild.CLASSIC_INDEX).exists()
+
+
+def test_run_adf_web_skips_sites_written_by_adf(tmp_path, capsys):
+    """run_adf_web.py skips modern ADF sites and still builds classic ones."""
+    spec = importlib.util.spec_from_file_location("run_adf_web", RUN_ADF_WEB)
+    run_adf_web = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run_adf_web)
+    modern = _adf_modern_site(tmp_path / "runA" / "website")
+    classic = _site(tmp_path / "runB")
+    assert run_adf_web.main([str(tmp_path), "--no-thumbs"]) == 0
+    out = capsys.readouterr().out
+    assert "skipped: ADF already wrote this website" in out
+    assert "1 of 2 website(s) built, 1 skipped" in out
+    assert (modern / "app" / "manifest.js").read_text() == "window.ADF_DATA = {};\n"
+    assert (classic / "app" / "manifest.js").is_file()
