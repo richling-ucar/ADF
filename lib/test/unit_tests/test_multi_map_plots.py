@@ -184,16 +184,24 @@ def test_colorbars_have_units(tmp_path, figs):
     assert len(cbars) == 2 * len(CASES)
 
 
-def test_polar_rmse_lower_right(tmp_path, figs):
-    """Polar maps have the stats at the lower left and the RMSE at the lower
-    right of the difference panel."""
+def test_polar_text_placement(tmp_path, figs):
+    """Polar maps have the header in the top-left corner, the stats at the
+    lower left, and the RMSE at the lower right, level with the stats' last
+    (Min) line, all in 10-point text."""
     fig = _plot_one(tmp_path, figs, "SHPolar")
     diff_ax = [ax for ax in fig.axes if hasattr(ax, "projection")][2]
     texts = {t.get_text(): t for t in diff_ax.texts}
+    header = texts[r"$\mathbf{Test} - \mathbf{Baseline}$"]
+    assert header.get_position() == (-0.02, 1.0)
+    assert header.get_verticalalignment() == "top"
     rmse = texts[r"$\mathbf{RMSE:}$ 0.250"]
-    assert rmse.get_position() == (1.05, 0.0)
+    stats = next(t for k, t in texts.items() if k.startswith(r"$\mathbf{Mean:}$"))
+    assert rmse.xy == (1.0, 0.0) and stats.xy == (-0.05, 0.0)
     assert rmse.get_horizontalalignment() == "right"
-    assert any(t.startswith(r"$\mathbf{Mean:}$") for t in texts)
+    # the same offset and bottom alignment put their last lines level:
+    assert rmse.xyann == stats.xyann
+    assert rmse.get_verticalalignment() == stats.get_verticalalignment() == "bottom"
+    assert {t.get_fontsize() for t in diff_ax.texts} == {10}
 
 
 def test_face_area_rmse():

@@ -3344,13 +3344,16 @@ def multi_map_plots(
                             orientation="vertical",
                             **case["contourf_opt"]["colorbar_opt"],
                         )
-                        cbar.ax.tick_params(labelsize=CBAR_SIZE)
+                        cbar.ax.tick_params(labelsize=_multi_font(ptype))
                         # Units above the colorbar, as on the single-case maps:
                         units = case["contourf_opt"].get(
                             "diff_units_label" if c == 2 else "units_label", ""
                         )
                         cbar.ax.set_title(
-                            units, fontsize=CBAR_SIZE, pad=CBAR_LABELPAD, loc="left"
+                            units,
+                            fontsize=_multi_font(ptype),
+                            pad=CBAR_LABELPAD,
+                            loc="left",
                         )
                     # End if
                 # End for (panels)
@@ -3377,9 +3380,21 @@ _MULTI_SIDES = {"left": 0.06, "right": 0.94, "wspace": 0.1}
 # Room (inches) above each row of panels for its headers (the case name and
 # years; on lat/lon maps also three lines of statistics), below each row
 # for its tick labels, and above the first row for the figure title:
-_MULTI_HEAD = {"LatLon": 0.55, "Zonal": 0.55, "Meridional": 0.55, "Polar": 0.4}
-_MULTI_FOOT = {"LatLon": 0.3, "Zonal": 0.3, "Meridional": 0.3, "Polar": 0.25}
+# (a polar map's headers sit in the empty top-left corner of its panel, so
+# it needs little room above it):
+_MULTI_HEAD = {"LatLon": 0.55, "Zonal": 0.55, "Meridional": 0.55, "Polar": 0.15}
+# (a polar map's statistics hang below its panel, see _multi_map_panel_text):
+_MULTI_FOOT = {"LatLon": 0.3, "Zonal": 0.3, "Meridional": 0.3, "Polar": 0.45}
 _MULTI_TITLE = 0.45
+# Size (points) of the text on the panels and colorbars (not the title):
+_MULTI_FONT = {"Polar": 10}
+_MULTI_FONT_DEFAULT = 8
+
+
+def _multi_font(ptype):
+    """Font size of the panel and colorbar text of a multi-case plot."""
+    kind = "Polar" if ptype in ("NHPolar", "SHPolar") else ptype
+    return _MULTI_FONT.get(kind, _MULTI_FONT_DEFAULT)
 
 
 def _multi_layout(ptype, nrows):
@@ -3464,21 +3479,38 @@ def _multi_map_panel_text(ax, ptype, case, title, diff=False):
 
     As on the single-case plots: lat/lon maps have the statistics stacked
     at the top right and the RMSE above the middle; polar maps have the
-    statistics at the lower left, and the RMSE at the lower right.
+    header in the top-left corner, the statistics at the lower left, and
+    the RMSE at the lower right, level with the statistics' last line.
     """
-    ax.set_title(title, loc="left", fontsize=8)
+    fs = _multi_font(ptype)
     stats = _bold_stats_text(case["mean"], case["max"], case["min"])
     rmse = case.get("d_rmse") if diff else None
     rmse = rf"$\mathbf{{RMSE:}}$ {rmse:.3f}" if rmse is not None else None
     if ptype == "LatLon":
-        ax.set_title(stats, loc="right", fontsize=8)
+        ax.set_title(title, loc="left", fontsize=fs)
+        ax.set_title(stats, loc="right", fontsize=fs)
         if rmse:
-            ax.set_title(rmse, loc="center", fontsize=8)
+            ax.set_title(rmse, loc="center", fontsize=fs)
         # End if
     else:
-        ax.text(-0.05, 0.0, stats, transform=ax.transAxes, fontsize=8)
+        # The header just inside the panel's top-left corner, beside the
+        # circle rather than above it:
+        ax.text(-0.02, 1.0, title, transform=ax.transAxes, fontsize=fs, va="top")
+        # The statistics' first line is just above the bottom of the panel,
+        # where the circle is narrow enough to leave the corners free, and
+        # the rest below it (three lines of about 1.25 font sizes each).  The
+        # RMSE's bottom is level with theirs (the Min line), as on the
+        # single-case plots, and it ends at the panel's right edge:
+        bottom = {
+            "xycoords": "axes fraction",
+            "xytext": (0, (1.6 - 3 * 1.25) * fs),
+            "textcoords": "offset points",
+            "fontsize": fs,
+            "va": "bottom",
+        }
+        ax.annotate(stats, xy=(-0.05, 0.0), **bottom)
         if rmse:
-            ax.text(1.05, 0.0, rmse, transform=ax.transAxes, fontsize=8, ha="right")
+            ax.annotate(rmse, xy=(1.0, 0.0), ha="right", **bottom)
         # End if
     # End if
 
