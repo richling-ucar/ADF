@@ -3182,8 +3182,8 @@ def multi_map_plots(
     case_climo_yrs : list
         The test cases' start years (a list) and end years (a list).
     baseline_climo_yrs : list
-        The baseline start and end years.  Not used, but kept to match
-        :func:`multi_mean_plots`.
+        The baseline start and end years (not shown when the baseline is
+        observations).
     multi_dict_var : dict
         Kept plot data, as ``[case][season][ptype][key]`` or
         ``[case][season][ptype][lev][key]``, where key is "m_data",
@@ -3204,7 +3204,8 @@ def multi_map_plots(
     None
         Saves the plots and adds them to the website.
     """
-    del case_climo_yrs, baseline_climo_yrs  # the years are in the case pages
+    # Panel headers as on the single-case plots (no years for observations):
+    base_years = None if getattr(adfobj, "compare_obs", False) else baseline_climo_yrs
 
     # -----------------------------
     # Projection Setup
@@ -3237,9 +3238,6 @@ def multi_map_plots(
     lev_list = kwargs.get("levs") or [None]
 
     nrows = len(case_names)
-    ncols = 5  # 3 plot columns with 2 spacer columns
-    grid_col_map = MULTI_GRID_COLS
-    ti_font_size = 8
 
     for lev in lev_list:
         title_var = f"{var}_{lev}hpa" if lev else var
@@ -3260,40 +3258,18 @@ def multi_map_plots(
                 continue
             # End if
 
-            # -----------------------------
-            # Figure Layout
-            # -----------------------------
-            height_ratios = _multi_height_ratios(
-                nrows, 1.25 if ptype == "LatLon" else 1.0
+            fig, gs = _multi_figure(
+                ptype, nrows, f"All Case Comparison for {title_var}: {season}"
             )
-
-            if ptype == "LatLon":
-                width_ratios = MULTI_LATLON_WIDTH_RATIOS
-            else:
-                width_ratios = [2, 0.015, 2, 0.15, 2]
-            fig_height = _multi_fig_height(ptype, nrows)
-
-            fig = plt.figure(figsize=(16, fig_height))
-            gs = gridspec.GridSpec(
-                nrows=len(height_ratios),
-                ncols=ncols,
-                height_ratios=height_ratios,
-                width_ratios=width_ratios,
-                figure=fig,
-            )
-
-            plt.suptitle(
-                f"All Case Comparison for {title_var}: {season}\n", fontsize=16
-            )
-            plt.subplots_adjust(top=0.825 if ptype == "LatLon" else 0.875)
 
             # -----------------------------
             # Plot Panels
             # -----------------------------
             for r in range(nrows):
+                titles = _multi_row_titles(nicknames, case_climo_yrs, base_years, r)
                 for c, key in enumerate(["m_data", "o_data", "diff_data"]):
                     case = case_data[r][key]
-                    ax = fig.add_subplot(gs[r * 3, grid_col_map[c]], projection=proj)
+                    ax = fig.add_subplot(gs[r, MULTI_GRID_COLS[c]], projection=proj)
 
                     # Polar coordinates are kept already projected
                     # (see make_polar_plot), lat/lon ones are not:
@@ -3315,6 +3291,12 @@ def multi_map_plots(
                             bbox=props,
                         )
                     else:
+                        # Values beyond the levels are drawn in the end
+                        # colors, with arrows on the colorbar, as on the
+                        # single-case plots (without extend they are blank):
+                        extend = case["contourf_opt"].get(
+                            "extend_diff" if c == 2 else "extend_sim", "neither"
+                        )
                         cf = ax.contourf(
                             case["lons"],
                             case["lats"],
@@ -3322,6 +3304,7 @@ def multi_map_plots(
                             levels=case["levels"],
                             cmap=case["cmap"],
                             norm=case["norm"],
+                            extend=extend,
                             transform=transform,
                         )
                     # End if
@@ -3343,48 +3326,13 @@ def multi_map_plots(
                         ax.set_boundary(circle, transform=ax.transAxes)
                         ax.set_extent(domain, ccrs.PlateCarree())
 
-                    # Titles & Text
-                    mean_str = rf"$\mathbf{{Mean:}}$ {case['mean']:5.2f}"
-                    max_str = rf"$\mathbf{{Max:}}$ {case['max']:5.2f}"
-                    min_str = rf"$\mathbf{{Min:}}$ {case['min']:5.2f}"
-
-                    # On lat/lon maps the statistics sit just above the
-                    # panel, so the title goes above them:
-                    title_pad = 16 if ptype == "LatLon" else 6
-                    if c == 0:
-                        title = f"{nicknames[0][r]}"
-                    elif c == 1:
-                        title = f"{nicknames[1]}"
-                    else:
-                        title = "Difference"
-                    ax.set_title(title, fontsize=ti_font_size, pad=title_pad)
-                    if c == 2:
-                        ax.text(
-                            0.5 if ptype == "LatLon" else 0.15,
-                            1.02 if ptype == "LatLon" else 0.0,
-                            rf"$\mathbf{{RMSE:}}$ {case['d_rmse']:.3f}",
-                            transform=ax.transAxes,
-                            ha="center",
-                            fontsize=ti_font_size,
-                        )
-
-                    if c in (0, 1):
-                        text = (
-                            f"{mean_str}   {max_str}   {min_str}"
-                            if ptype == "LatLon"
-                            else f"{mean_str}\n{max_str}\n{min_str}"
-                        )
-                        ax.text(
-                            0.0,
-                            1.02 if ptype == "LatLon" else 0.0,
-                            text,
-                            transform=ax.transAxes,
-                            fontsize=ti_font_size,
-                        )
+                    # Headers and statistics, as on the single-case plots:
+                    _multi_map_panel_text(ax, ptype, case, titles[c], diff=c == 2)
 
                     # Colorbars (the test and baseline share one), skipped
                     # when there is nothing finite to show:
                     if c in (1, 2) and np.isfinite(cf.get_array()).any():
+                        ax.apply_aspect()
                         pos = ax.get_position()
                         offset = 0.01 if ptype == "LatLon" else 0.015
                         cbar_ax = fig.add_axes(
@@ -3396,15 +3344,17 @@ def multi_map_plots(
                             orientation="vertical",
                             **case["contourf_opt"]["colorbar_opt"],
                         )
-                        cbar.ax.tick_params(labelsize=ti_font_size)
+                        cbar.ax.tick_params(labelsize=CBAR_SIZE)
+                        # Units above the colorbar, as on the single-case maps:
+                        units = case["contourf_opt"].get(
+                            "diff_units_label" if c == 2 else "units_label", ""
+                        )
+                        cbar.ax.set_title(
+                            units, fontsize=CBAR_SIZE, pad=CBAR_LABELPAD, loc="left"
+                        )
                     # End if
                 # End for (panels)
             # End for (rows)
-
-            if ptype == "LatLon":
-                plt.subplots_adjust(hspace=0.2)
-            else:
-                plt.subplots_adjust(wspace=0.05)
 
             fig.savefig(plot_file, bbox_inches="tight", dpi=300)
             plt.close(fig)
@@ -3416,34 +3366,121 @@ def multi_map_plots(
     # End for (levels)
 
 
-# Layout of the multi-case lat/lon maps, which the multi-case zonal plots
-# of variables with vertical levels copy so that the two are the same size:
-# columns are test, spacer, baseline, spacer, difference:
-MULTI_LATLON_WIDTH_RATIOS = [1, 0.015, 1, 0.15, 1]
+# Layout of the multi-case maps, which the multi-case zonal and meridional
+# plots of variables with vertical levels copy so that they are the same
+# size.  Columns are test, spacer, baseline, spacer, difference: the test
+# and baseline share the colorbar in the second spacer:
+MULTI_FIG_WIDTH = 16
+MULTI_LATLON_WIDTH_RATIOS = [1, 0.015, 1, 0.24, 1]
 MULTI_GRID_COLS = {0: 0, 1: 2, 2: 4}
+_MULTI_SIDES = {"left": 0.06, "right": 0.94, "wspace": 0.1}
+# Room (inches) above each row of panels for its headers (the case name and
+# years; on lat/lon maps also three lines of statistics), below each row
+# for its tick labels, and above the first row for the figure title:
+_MULTI_HEAD = {"LatLon": 0.55, "Zonal": 0.55, "Meridional": 0.55, "Polar": 0.4}
+_MULTI_FOOT = {"LatLon": 0.3, "Zonal": 0.3, "Meridional": 0.3, "Polar": 0.25}
+_MULTI_TITLE = 0.45
+
+
+def _multi_layout(ptype, nrows):
+    """Size and grid of a multi-case figure of ``nrows`` rows of panels.
+
+    Each panel has the shape of a global lat/lon map (2:1), or is square
+    for a polar map; the figure is just tall enough for the panels, their
+    headers and tick labels, so it has no empty bands.
+
+    Returns
+    -------
+    tuple
+        ``(height, grid_kw)``: the figure height in inches (it is
+        ``MULTI_FIG_WIDTH`` wide) and the GridSpec settings.
+    """
+    kind = "Polar" if ptype in ("NHPolar", "SHPolar") else ptype
+    aspect = 1.0 if kind == "Polar" else 0.5
+    ncols = len(MULTI_LATLON_WIDTH_RATIOS)
+    width = MULTI_FIG_WIDTH * (_MULTI_SIDES["right"] - _MULTI_SIDES["left"])
+    cell = width / (ncols + _MULTI_SIDES["wspace"] * (ncols - 1))
+    panel_h = aspect * cell * ncols / sum(MULTI_LATLON_WIDTH_RATIOS)
+    head, foot = _MULTI_HEAD[kind], _MULTI_FOOT[kind]
+    height = _MULTI_TITLE + nrows * (head + panel_h + foot)
+    grid_kw = {
+        "nrows": nrows,
+        "ncols": ncols,
+        "width_ratios": MULTI_LATLON_WIDTH_RATIOS,
+        "top": 1 - (_MULTI_TITLE + head) / height,
+        "bottom": foot / height,
+        "hspace": (head + foot) / panel_h,
+        **_MULTI_SIDES,
+    }
+    return height, grid_kw
 
 
 def _multi_fig_height(ptype, nrows):
-    """Height (inches) of a 16-inch-wide multi-case figure of ``nrows`` cases."""
-    if ptype not in ("LatLon", "Zonal", "Meridional"):
-        return 5 * nrows
-    # End if
-    if nrows <= 2:
-        return 2 + (2.5 * nrows)
-    # End if
-    if nrows == 3:
-        return 2.775 + (2.5 * nrows)
-    # End if
-    return 3.5 + (2.5 * nrows)
+    """Height (inches) of a multi-case figure of ``nrows`` cases."""
+    return _multi_layout(ptype, nrows)[0]
 
 
-def _multi_height_ratios(nrows, plot_height):
-    """Grid row heights: each case's panel row, then two spacer rows."""
-    height_ratios = []
-    for _ in range(nrows):
-        height_ratios.extend([plot_height, 0.05, 0.1])
-    # End for
-    return height_ratios[:-1]
+def _multi_figure(ptype, nrows, title):
+    """A multi-case figure with its title, and the grid for its panels."""
+    height, grid_kw = _multi_layout(ptype, nrows)
+    fig = plt.figure(figsize=(MULTI_FIG_WIDTH, height))
+    grid = gridspec.GridSpec(figure=fig, **grid_kw)
+    fig.suptitle(title, fontsize=16, y=1 - 0.1 / height, va="top")
+    return fig, grid
+
+
+def _panel_title(role, name, years=None):
+    """A panel header as on the single-case plots: bold role, name, years."""
+    title = r"$\mathbf{" + role + r"}:$" + f"{name}"
+    if years is not None and all(y is not None for y in years):
+        title += f"\nyears: {years[0]}-{years[-1]}"
+    # End if
+    return title
+
+
+def _multi_row_titles(nicknames, case_climo_yrs, base_years, row):
+    """Headers of one case's test, baseline and difference panels.
+
+    ``base_years`` is None when the baseline is observations.
+    """
+    case_years = (case_climo_yrs[0][row], case_climo_yrs[-1][row])
+    return [
+        _panel_title("Test", nicknames[0][row], case_years),
+        _panel_title("Baseline", nicknames[1], base_years),
+        r"$\mathbf{Test} - \mathbf{Baseline}$",
+    ]
+
+
+def _bold_stats_text(mean, vmax, vmin):
+    """Mean/Max/Min lines, with the names in bold."""
+    return "\n".join(
+        rf"$\mathbf{{{name}:}}$ {val:5.2f}"
+        for name, val in (("Mean", mean), ("Max", vmax), ("Min", vmin))
+    )
+
+
+def _multi_map_panel_text(ax, ptype, case, title, diff=False):
+    """Header, statistics and (difference panels) RMSE of a multi-case map.
+
+    As on the single-case plots: lat/lon maps have the statistics stacked
+    at the top right and the RMSE above the middle; polar maps have the
+    statistics at the lower left, and the RMSE at the lower right.
+    """
+    ax.set_title(title, loc="left", fontsize=8)
+    stats = _bold_stats_text(case["mean"], case["max"], case["min"])
+    rmse = case.get("d_rmse") if diff else None
+    rmse = rf"$\mathbf{{RMSE:}}$ {rmse:.3f}" if rmse is not None else None
+    if ptype == "LatLon":
+        ax.set_title(stats, loc="right", fontsize=8)
+        if rmse:
+            ax.set_title(rmse, loc="center", fontsize=8)
+        # End if
+    else:
+        ax.text(-0.05, 0.0, stats, transform=ax.transAxes, fontsize=8)
+        if rmse:
+            ax.text(1.05, 0.0, rmse, transform=ax.transAxes, fontsize=8, ha="right")
+        # End if
+    # End if
 
 
 # How the multi-case zonal and meridional mean plots differ: the plotting
@@ -3514,7 +3551,7 @@ def _multi_mean_lev_row(
                 **cp_info["contourf_opt"],
             )
         # End if
-        ax.set_title(title_texts[c], fontsize=8, pad=6)
+        ax.set_title(title_texts[c], loc="left", fontsize=8)
         ax.tick_params(labelsize=8)
         ax.xaxis.set_major_locator(MultipleLocator(MULTI_MEAN_SETTINGS[ptype]["xtick"]))
         if log_p:
@@ -3528,9 +3565,9 @@ def _multi_mean_lev_row(
             cbar = fig.colorbar(
                 img, cax=cbar_ax, orientation="vertical", **cp_info[cbar_key]
             )
-            cbar.ax.tick_params(labelsize=8)
+            cbar.ax.tick_params(labelsize=CBAR_SIZE)
             units = cp_info["units_label" if kind == "sim" else "diff_units_label"]
-            cbar.ax.set_title(units, fontsize=8, pad=5, loc="left")
+            cbar.ax.set_title(units, fontsize=CBAR_SIZE, pad=CBAR_LABELPAD, loc="left")
         # End if
     # End for
     axes[0].set_ylabel("PRESSURE [hPa]", fontsize=8)
@@ -3538,28 +3575,20 @@ def _multi_mean_lev_row(
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _multi_mean_lev_figure(
-    case_data, nicknames, title, ptype="Zonal", log_p=False, **kwargs
+    case_data, titles, title, ptype="Zonal", log_p=False, **kwargs
 ):
     """Make the multi-case zonal or meridional plot of a variable with levels.
 
     It is laid out as the multi-case lat/lon maps are (one row of test,
     baseline and difference panels per case), and is the same size: each
-    panel has a global map's 2:1 shape.
+    panel has a global map's 2:1 shape.  ``titles`` are each row's panel
+    headers (see :func:`_multi_row_titles`).
     """
     nrows = len(case_data)
     settings = MULTI_MEAN_SETTINGS[ptype]
-    fig = plt.figure(figsize=(16, _multi_fig_height(ptype, nrows)))
-    grid = gridspec.GridSpec(
-        nrows=3 * nrows - 1,
-        ncols=5,
-        height_ratios=_multi_height_ratios(nrows, 1.25),
-        width_ratios=MULTI_LATLON_WIDTH_RATIOS,
-        figure=fig,
-    )
-    plt.suptitle(f"{title}\n", fontsize=16)
-    plt.subplots_adjust(top=0.825, hspace=0.2)
+    fig, grid = _multi_figure(ptype, nrows, title)
     for r in range(nrows):
-        axes = [fig.add_subplot(grid[r * 3, MULTI_GRID_COLS[c]]) for c in range(3)]
+        axes = [fig.add_subplot(grid[r, MULTI_GRID_COLS[c]]) for c in range(3)]
         for ax in axes:
             ax.set_box_aspect(0.5)  # the shape of a global lat/lon map
         # End for
@@ -3570,7 +3599,7 @@ def _multi_mean_lev_figure(
                 (case_data[r][key][settings["coord"]], case_data[r][key]["da"])
                 for key in ("m_data", "o_data", "diff_data")
             ],
-            [nicknames[0][r], nicknames[1], "Difference"],
+            titles[r],
             ptype=ptype,
             log_p=log_p,
             **kwargs,
@@ -3581,6 +3610,92 @@ def _multi_mean_lev_figure(
             # End for
         # End if
     # End for
+    return fig
+
+
+def _strip_label(ax, text):
+    """Label a difference strip in its top left corner, above its lines."""
+    ax.text(
+        0.005,
+        0.95,
+        text,
+        transform=ax.transAxes,
+        va="top",
+        fontsize=9,
+        zorder=200,
+        bbox={"facecolor": "w", "alpha": 0.75, "edgecolor": "none", "pad": 1},
+    )
+    ax.margins(y=0.3)
+
+
+def _multi_mean_line_figure(case_data, titles, title, ptype="Zonal"):
+    """Make the multi-case zonal or meridional plot of a variable without levels.
+
+    A summary panel has every case (each in its own color) and the baseline
+    (dashed), with each case's difference from the baseline below it in the
+    same colors, and the legend of the cases to its right, so long case
+    names do not cover the lines.  Then each case has its own panel and
+    difference strip, two to a row.  ``titles`` are each row's panel
+    headers (see :func:`_multi_row_titles`).
+    """
+    plot_func = _multi_mean_plot_func(ptype)
+    xkey = MULTI_MEAN_SETTINGS[ptype]["coord"]
+    nsim = len(case_data)
+    ncols = 2
+    nrows_bottom = int(np.ceil(nsim / ncols))
+    colors = [plt.get_cmap("tab20")(i) for i in range(nsim)]
+    height = 4 * (1 + nrows_bottom) + 0.15
+    fig = plt.figure(figsize=(17, height))
+    fig.suptitle(title, fontsize=16, y=1 - 0.1 / height, va="top")
+    outer = fig.add_gridspec(
+        nrows=1 + nrows_bottom,
+        ncols=ncols,
+        height_ratios=[1.3] + [1] * nrows_bottom,
+        top=1 - 0.6 / height,
+        bottom=0.4 / height,
+        hspace=0.3,
+        wspace=0.2,
+    )
+    summary = outer[0, :].subgridspec(
+        2, 2, height_ratios=[3, 1], width_ratios=[4, 1], hspace=0.05, wspace=0.02
+    )
+    ax_sum = fig.add_subplot(summary[0, 0])
+    ax_sum_diff = fig.add_subplot(summary[1, 0], sharex=ax_sum)
+    ax_legend = fig.add_subplot(summary[:, 1])
+    ax_legend.axis("off")
+
+    o_data = case_data[0]["o_data"]
+    base_style = {"color": "k", "linestyle": "dashed", "alpha": 0.55}
+    plot_func(o_data[xkey], o_data["da"], ax=ax_sum, label=titles[0][1], **base_style)
+    for r, data in enumerate(case_data):
+        xs = data["m_data"][xkey]
+        test, diff = data["m_data"]["da"], data["diff_data"]["da"]
+        plot_func(xs, test, ax=ax_sum, color=colors[r], zorder=100, label=titles[r][0])
+        plot_func(xs, diff, ax=ax_sum_diff, color=colors[r])
+
+        # This case's panels, with its name and years above them:
+        inner = outer[r // ncols + 1, r % ncols].subgridspec(
+            nrows=2, ncols=1, height_ratios=[3, 1], hspace=0.05
+        )
+        ax_main = fig.add_subplot(inner[0])
+        ax_diff = fig.add_subplot(inner[1], sharex=ax_main)
+        plot_func(xs, test, ax=ax_main, color=colors[r], zorder=100)
+        plot_func(o_data[xkey], o_data["da"], ax=ax_main, **base_style)
+        plot_func(xs, diff, ax=ax_diff, color="k")
+        ax_main.set_title(titles[r][0], loc="left", fontsize=10)
+        _strip_label(ax_diff, r"$\mathbf{Test} - \mathbf{Baseline}$")
+        ax_main.margins(y=0.15)
+        for a in (ax_main, ax_diff):
+            a.label_outer()
+        # End for
+    # End for
+    _strip_label(
+        ax_sum_diff,
+        r"$\mathbf{Test} - \mathbf{Baseline}$ of each case (the colors above)",
+    )
+    ax_sum.label_outer()
+    handles, labels = ax_sum.get_legend_handles_labels()
+    ax_legend.legend(handles, labels, loc="upper left", frameon=False, fontsize=9)
     return fig
 
 
@@ -3650,20 +3765,12 @@ def multi_mean_plots(
     # as the single-case plots read them (from their "zonal_mean" or
     # "meridional_mean" section, if the variable has one):
     settings = MULTI_MEAN_SETTINGS[ptype]
-    plot_func = _multi_mean_plot_func(ptype)
-    xkey = settings["coord"]
     kwargs.pop("levs", None)
     kwargs["plot_type"] = settings["plot_type"]
 
     nsim = len(case_names)
-    ncols = 2
-    nrows_bottom = int(np.ceil(nsim / ncols))
-    case_colors = [plt.get_cmap("tab20")(i) for i in range(nsim)]
-
-    base_label = (
-        r"$\mathbf{Baseline}:$"
-        + f"{nicknames[1]} - years: {baseline_climo_yrs[0]}-{baseline_climo_yrs[-1]}"
-    )
+    # Panel headers as on the single-case plots (no years for observations):
+    base_years = None if getattr(adfobj, "compare_obs", False) else baseline_climo_yrs
 
     plot_seasons = _multi_plot_seasons(multi_dict_var, case_names, seasons)
 
@@ -3710,7 +3817,10 @@ def multi_mean_plots(
                 log_p = name == logp_name
                 fig = _multi_mean_lev_figure(
                     case_data,
-                    nicknames,
+                    [
+                        _multi_row_titles(nicknames, case_climo_yrs, base_years, r)
+                        for r in range(nsim)
+                    ],
                     f"All Case Comparison for {var}: {season}"
                     + (" (log pressure)" if log_p else ""),
                     ptype=ptype,
@@ -3725,117 +3835,15 @@ def multi_mean_plots(
             # End for
         elif var in plot_files:
             plot_file = plot_files[var]
-            # A summary panel of every case, then one panel per case:
-            fig = plt.figure(figsize=(17, (4 * (1 + nrows_bottom)) + 0.15))
-            outer_gs = fig.add_gridspec(
-                nrows=1 + nrows_bottom,
-                ncols=ncols,
-                height_ratios=[1.3] + [1] * nrows_bottom,
-                hspace=0.35,
-                wspace=0.2,
+            fig = _multi_mean_line_figure(
+                case_data,
+                [
+                    _multi_row_titles(nicknames, case_climo_yrs, base_years, r)
+                    for r in range(nsim)
+                ],
+                f"All Case Comparison for {var}: {season}",
+                ptype=ptype,
             )
-            summary_gs = outer_gs[0, :].subgridspec(
-                2, 1, height_ratios=[3, 1], hspace=0.05
-            )
-            ax_summary_main = fig.add_subplot(summary_gs[0])
-            ax_summary_diff = fig.add_subplot(summary_gs[1], sharex=ax_summary_main)
-
-            o_data = case_data[0]["o_data"]
-            plot_func(
-                o_data[xkey],
-                o_data["da"],
-                ax=ax_summary_main,
-                color="k",
-                linestyle="dashed",
-                alpha=0.55,
-                label=base_label,
-            )
-
-            suptitle_y = {2: 0.925, 3: 0.9125}.get(nrows_bottom, 0.9)
-            plt.suptitle(
-                f"All Case Comparison for {var}: {season}\n",
-                fontsize=16,
-                y=suptitle_y,
-            )
-            plt.subplots_adjust(top=0.875)
-
-            summ_vals = []
-            diff_vals = []
-            for r in range(nsim):
-                azm = case_data[r]["m_data"]["da"]
-                xs = case_data[r]["m_data"][xkey]
-                diff = case_data[r]["diff_data"]["da"]
-                case_label = (
-                    r"$\mathbf{Test}:$"
-                    + f"{nicknames[0][r]} - years: "
-                    + f"{case_climo_yrs[0][r]}-{case_climo_yrs[-1][r]}"
-                )
-
-                # Summary panels:
-                plot_func(
-                    xs,
-                    azm,
-                    ax=ax_summary_main,
-                    color=case_colors[r],
-                    zorder=100,
-                    label=case_label,
-                )
-                plot_func(xs, diff, ax=ax_summary_diff, color=case_colors[r])
-                summ_vals.extend([float(azm.min()), float(azm.max())])
-                diff_vals.extend([float(diff.min()), float(diff.max())])
-
-                # This case's panels:
-                inner_gs = outer_gs[r // ncols + 1, r % ncols].subgridspec(
-                    nrows=2, ncols=1, height_ratios=[3, 1], hspace=0.05
-                )
-                ax_main = fig.add_subplot(inner_gs[0])
-                ax_diff = fig.add_subplot(inner_gs[1], sharex=ax_main)
-                plot_func(
-                    xs,
-                    azm,
-                    ax=ax_main,
-                    color=case_colors[r],
-                    zorder=100,
-                    label=case_label,
-                )
-                plot_func(
-                    o_data[xkey],
-                    o_data["da"],
-                    ax=ax_main,
-                    color="k",
-                    linestyle="dashed",
-                    alpha=0.55,
-                    label=base_label,
-                )
-                plot_func(xs, diff, ax=ax_diff, color="k")
-                ax_diff.set_title(
-                    r"$\mathbf{Test} - \mathbf{Baseline}$", loc="left", fontsize=10
-                )
-                ax_main.margins(y=0.15)
-                for a in (ax_main, ax_diff):
-                    a.label_outer()
-            # End for
-
-            # Leave room above the curves for the legend (NaNs are left out):
-            summ_vals = [v for v in summ_vals if np.isfinite(v)]
-            diff_vals = [v for v in diff_vals if np.isfinite(v)]
-            if summ_vals:
-                summmin, summmax = min(*summ_vals, 0), max(*summ_vals, 0)
-                if summmax > summmin:
-                    ax_summary_main.set_ylim(
-                        [summmin, summmax + summmax * (1 / 6) * nsim]
-                    )
-            if diff_vals:
-                diffmin, diffmax = min(*diff_vals, 0), max(*diff_vals, 0)
-                if diffmax > diffmin:
-                    ax_summary_diff.set_ylim([diffmin, diffmax * 1.33])
-            ax_summary_main.legend(
-                loc="upper left",
-                bbox_to_anchor=(0.0, 1.0),
-                frameon=False,
-                fontsize=9,
-            )
-
             fig.savefig(plot_file, bbox_inches="tight", dpi=300)
             plt.close(fig)
 

@@ -226,3 +226,52 @@ def test_meridional_levels_from_meridional_mean_section(tmp_path, figs):
     assert test_ax.collections[0].levels[0] == pytest.approx(240)
     assert test_ax.collections[0].levels[-1] == pytest.approx(260)
     assert list(diff_ax.collections[0].levels[[0, -1]]) == pytest.approx([-4, 4])
+
+
+def _line_dict():
+    """Zonal means of a variable without levels (e.g. SWCF), in W/m2."""
+    base = xr.DataArray(-50 * np.cos(np.deg2rad(LAT)), dims="lat", coords={"lat": LAT})
+    out = {}
+    for i, case in enumerate(CASES):
+        test = base + 1 + i
+        out[case] = {
+            SEASON: {
+                "Zonal": {
+                    "m_data": {"da": test, "lats": LAT},
+                    "o_data": {"da": base, "lats": LAT},
+                    "diff_data": {"da": test - base, "lats": LAT},
+                }
+            }
+        }
+    return out
+
+
+def test_line_plot_labels_and_legend(tmp_path, figs):
+    """Without levels: the legend is beside the summary panel, the difference
+    strips are labeled inside, and each case panel is titled with its case."""
+    pf.multi_mean_plots(
+        tmp_path,
+        "SWCF",
+        "Zonal",
+        CASES,
+        [["A", "B"], "Base"],
+        [[1, 1], [10, 10]],
+        [1, 10],
+        _line_dict(),
+        "TOA",
+        _Adf(),
+        seasons=[SEASON],
+    )
+    (fig,) = figs
+    legend_axes = [ax for ax in fig.axes if ax.get_legend() is not None]
+    assert len(legend_axes) == 1 and not legend_axes[0].axison
+    labels = [t.get_text() for t in legend_axes[0].get_legend().get_texts()]
+    assert labels[0].startswith(r"$\mathbf{Baseline}:$Base")
+    assert [lab.split("\n")[0] for lab in labels[1:]] == [
+        r"$\mathbf{Test}:$A",
+        r"$\mathbf{Test}:$B",
+    ]
+    strips = [t.get_text() for ax in fig.axes for t in ax.texts]
+    assert sum("Baseline" in t for t in strips) == 1 + len(CASES)
+    titles = [ax.get_title(loc="left") for ax in fig.axes]
+    assert sum(t.startswith(r"$\mathbf{Test}:$") for t in titles) == len(CASES)
