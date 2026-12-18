@@ -182,6 +182,52 @@ class PercentDifferenceOptionsTestRoutine(unittest.TestCase):
         self.assertEqual(cp_info["norm_pctdiff"].Ncmap, 256)
 
 
+@unittest.skipUnless(_HAS_PLOTTING, "plotting_utils dependencies not available")
+class CaseNormTestRoutine(unittest.TestCase):
+    """
+    Unit tests for the case/baseline color normalization of prep_contour_plot.
+    """
+
+    def setUp(self):
+        # T at 200 hPa: the data (210-222 K) cover only part of the levels
+        self.data = xr.DataArray(
+            np.linspace(210, 222, 16).reshape(4, 4), dims=("lat", "lon")
+        )
+
+    def _norm(self, **kwargs):
+        data = self.data
+        cp_info = plotting_utils.prep_contour_plot(
+            data, data, data - data, data - data, **kwargs
+        )
+        return cp_info["norm_sim"]
+
+    def test_range_in_section_without_colormap(self):
+        """Levels from a range span the norm, not the data's min and max.
+
+        The section has no colormap of its own (the variable's colormap is
+        at the top level), as for T and U in the variable defaults.
+        """
+        norm = self._norm(
+            plot_type="global_latlon_map",
+            global_latlon_map={"contour_levels_range": [196, 232, 2]},
+            colormap="RdBu_r",
+        )
+        self.assertEqual((norm.vmin, norm.vmax), (196, 230))
+
+    def test_linspace_in_section_without_colormap(self):
+        """Levels from a linspace span the norm too."""
+        norm = self._norm(
+            plot_type="zonal_mean",
+            zonal_mean={"contour_levels_linspace": [190, 230, 9]},
+        )
+        self.assertEqual((norm.vmin, norm.vmax), (190, 230))
+
+    def test_no_levels_uses_data_range(self):
+        """Without levels or a colormap, the norm spans the data."""
+        norm = self._norm(plot_type="global_latlon_map", global_latlon_map={})
+        self.assertEqual((norm.vmin, norm.vmax), (210, 222))
+
+
 # Run unit tests if this script is called directly:
 if __name__ == "__main__":
     unittest.main()

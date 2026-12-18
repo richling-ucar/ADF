@@ -984,6 +984,9 @@ def prep_contour_plot(adata, bdata, diffdata, pctdata=None, **kwargs):
     # ---------------
     levels_sim = resolve_levels(adfobj, "case", plot_type_dict, kwargs, polar_names)
     msg += f"\n\tPre check levels: {type(levels_sim)}\n\t\t{levels_sim}\n"
+    # Levels set in the variable defaults (contour_levels, _range or
+    # _linspace) also set the color normalization below:
+    levels_given = levels_sim is not None
     if levels_sim is None:
         msg += "\n\tSetting the levels from max/min"
         levels_sim = np.linspace(minval, maxval, 12)
@@ -1015,7 +1018,11 @@ def prep_contour_plot(adata, bdata, diffdata, pctdata=None, **kwargs):
         levels_sim = []
     # End if
 
-    if ("colormap" not in plot_type_dict) and ("contour_levels" not in plot_type_dict):
+    # With neither a colormap nor levels given, normalize to the data, centred
+    # on zero when the data cross it.  Given levels keep their own norm: a
+    # data-range norm would squeeze the colormap into the data's range and
+    # draw the levels outside it all in the end colors.
+    if ("colormap" not in plot_type_dict) and not levels_given:
         if (minval < 0 < maxval) and mplv > 2:
             norm_sim = normfunc(vmin=minval, vmax=maxval, vcenter=0.0)
         else:
