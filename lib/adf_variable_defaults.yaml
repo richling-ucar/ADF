@@ -1880,6 +1880,12 @@ U:
     colormap: "RdBu_r"
     contour_levels_range: [-50, 55, 5]
     diff_contour_linspace: [-5, 6, 13]
+  # 5S-5N mean, 1000-1 hPa: easterlies to about -34 m/s, westerlies to 28;
+  # the larger differences are in the stratosphere.
+  meridional_mean:
+    colormap: "RdBu_r"
+    contour_levels_range: [-35, 40, 5]
+    diff_contour_linspace: [-10, 10, 11]
   scale_factor: 1
   add_offset: 0
   new_unit: "m/s"
@@ -2023,7 +2029,9 @@ T:
   global_latlon_map:
     contour_levels_range:
       850: [240, 305, 5]
-      200: [196, 232, 2]
+      # 204-228 K: the global seasonal means at 200 hPa lie mostly in this
+      # range; the colorbar's extend arrows mark the colder polar values.
+      200: [204, 230, 2]
     diff_contour_linspace:
       850: [-3, 3, 13]
       200: [-3, 3, 13]
@@ -2045,6 +2053,10 @@ T:
   zonal_mean:
     contour_levels_range: [185, 305, 5]
     diff_contour_linspace: [-3, 3, 13]
+  # 5S-5N mean, 1000-1 hPa: about 188-300 K.
+  meridional_mean:
+    contour_levels_range: [185, 305, 5]
+    diff_contour_linspace: [-2.5, 2.5, 11]
   colormap: "RdBu_r"
   category: "State"
   obs_file: "T_ERA5_monthly_climo_197901-202112.nc"
