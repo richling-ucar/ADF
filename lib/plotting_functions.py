@@ -308,6 +308,19 @@ def _stats_text(mean, vmax, vmin, native=False):
     return text + "\n(native grid)" if native else text
 
 
+def _face_area_rmse(fld1, fld2, areas):
+    """RMSE of two native-grid fields, weighted by the face areas.
+
+    Faces where either field is missing are left out; NaN if none are left.
+    """
+    sq = (np.asarray(fld1, dtype=float) - np.asarray(fld2, dtype=float)) ** 2
+    areas = np.broadcast_to(np.asarray(areas, dtype=float), sq.shape)
+    good = np.isfinite(sq) & np.isfinite(areas)
+    if not good.any() or areas[good].sum() <= 0:
+        return np.nan
+    return float(np.sqrt((areas[good] * sq[good]).sum() / areas[good].sum()))
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def _pct_of_region_means(test, base, domain, unstructured=False):
     """Percent change of the regional area means of `test` and `base`.
@@ -447,6 +460,8 @@ def make_polar_plot(
         d2 = d2.sel(lat=slice(domain[2], domain[3]))
         dif = dif.sel(lat=slice(domain[2], domain[3]))
         pct = pct.sel(lat=slice(domain[2], domain[3]))
+        # area-weighted RMSE over the region, for the difference panel:
+        d_rmse = utils.wgt_rmse(d1, d2, np.cos(np.radians(d1.lat)))
 
         # add cyclic point to the data for better-looking plot
         d1_cyclic, lon_cyclic = add_cyclic_point(d1, coord=d1.lon)
@@ -463,6 +478,12 @@ def make_polar_plot(
             (d1.uxgrid.face_lat.values >= domain[2])
             & (d1.uxgrid.face_lat.values <= domain[3])
         )[0]
+        # area-weighted RMSE over the region, for the difference panel:
+        d_rmse = _face_area_rmse(
+            d1.values[..., indices],
+            d2.values[..., indices],
+            d1.uxgrid.face_areas.values[indices],
+        )
         d1 = d1.isel(n_face=indices)
         d2 = d2.isel(n_face=indices)
         pct = pct.isel(n_face=indices)
@@ -631,6 +652,16 @@ def make_polar_plot(
         # Set stats for title
         stats = _stats_text(means[i], maxs[i], mins[i], natives[i])
         axs[i].text(-0.05, 0.0, stats, transform=axs[i].transAxes, fontsize=CBAR_SIZE)
+        if i == diff_idx and np.isfinite(d_rmse):
+            axs[i].text(
+                1.05,
+                0.0,
+                f"RMSE: {d_rmse:.3f}",
+                transform=axs[i].transAxes,
+                fontsize=CBAR_SIZE,
+                ha="right",
+            )
+        # End if
 
     # End for
 
@@ -738,7 +769,6 @@ def make_polar_plot(
     multi = {}
     if ("multi_plots" in kwargs) and (not unstructured):
         wgt = np.cos(np.radians(d1.lat))
-        d_rmse = utils.wgt_rmse(d1, d2, wgt)
         sim_opts = {
             "levels": cp_info["levels_sim"],
             "cmap": cp_info["cmap_sim"],
