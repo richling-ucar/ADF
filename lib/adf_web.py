@@ -1104,7 +1104,9 @@ class AdfWeb(AdfObs):
                 site = "multi-case" if self.num_cases > 1 else site_of(web_data.case)
                 run = runs.setdefault(site, new_run(site))
                 run["tables"].append(
-                    adf_web_app.table_entry(web_data.name, web_data.data)
+                    adf_web_app.table_entry(
+                        web_data.name, web_data.data, case=web_data.case
+                    )
                 )
                 continue
             # End if

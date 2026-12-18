@@ -114,7 +114,7 @@ def _cell(value):
     return str(value)
 
 
-def table_entry(name, data_frame):
+def table_entry(name, data_frame, case=None):
     """
     Convert a pandas DataFrame into a manifest table entry.
 
@@ -124,13 +124,17 @@ def table_entry(name, data_frame):
         Table name, usually a case name or ``"Case Comparison"``.
     data_frame : pandas.DataFrame
         The table passed to :meth:`AdfWeb.add_website_data`.
+    case : str, optional
+        The case the table was added for.  It tells apart the test minus
+        baseline tables (all named ``"case_comparison"``) of the cases.
 
     Returns
     -------
     dict
-        ``{"name": ..., "columns": [...], "rows": [[...], ...]}``.
+        ``{"name": ..., "columns": [...], "rows": [[...], ...]}``, plus
+        ``"case"`` if given.
     """
-    return {
+    entry = {
         "name": name,
         "columns": [str(col) for col in data_frame.columns],
         "rows": [
@@ -138,6 +142,10 @@ def table_entry(name, data_frame):
             for row in data_frame.itertuples(index=False, name=None)
         ],
     }
+    if case:
+        entry["case"] = str(case)
+    # End if
+    return entry
 
 
 def prefix_run(run, prefix):
