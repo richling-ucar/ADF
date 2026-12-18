@@ -275,3 +275,34 @@ def test_line_plot_labels_and_legend(tmp_path, figs):
     assert sum("Baseline" in t for t in strips) == 1 + len(CASES)
     titles = [ax.get_title(loc="left") for ax in fig.axes]
     assert sum(t.startswith(r"$\mathbf{Test}:$") for t in titles) == len(CASES)
+
+
+def test_long_names_wrapped_in_legend(tmp_path, figs):
+    """Case names longer than MULTI_LEGEND_WRAP characters are wrapped in the
+    legend, at a "." or "_" where there is one; short names are not."""
+    long_name = "b.e30_alpha09b.B1850C_MTso.ne30_t233_wgx3.351"
+    pf.multi_mean_plots(
+        tmp_path,
+        "SWCF",
+        "Zonal",
+        CASES,
+        [[long_name, "B"], "Base"],
+        [[1, 1], [10, 10]],
+        [1, 10],
+        _line_dict(),
+        "TOA",
+        _Adf(),
+        seasons=[SEASON],
+    )
+    (fig,) = figs
+    (legend,) = [ax.get_legend() for ax in fig.axes if ax.get_legend() is not None]
+    labels = [t.get_text() for t in legend.get_texts()]
+    assert labels[1] == (
+        r"$\mathbf{Test}:$b.e30_alpha09b.B1850C_MTso." + "\nne30_t233_wgx3.351"
+        "\nyears: 1-10"
+    )
+    assert labels[2] == r"$\mathbf{Test}:$B" + "\nyears: 1-10"
+    assert all(
+        len(line) <= pf.MULTI_LEGEND_WRAP
+        for line in labels[1].split("$", 2)[2].split("\n")
+    )

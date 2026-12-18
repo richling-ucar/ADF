@@ -3660,13 +3660,48 @@ def _strip_label(ax, text):
     ax.margins(y=0.3)
 
 
+# Longest line (characters) of a case name in the legend of the multi-case
+# line plots; longer names are wrapped onto more lines:
+MULTI_LEGEND_WRAP = 30
+
+
+def _wrap_name(name, width=MULTI_LEGEND_WRAP):
+    """Split ``name`` into lines of at most ``width`` characters.
+
+    Lines break after a ".", "_", "-" or space where there is one (case
+    names such as ``b.e30_alpha09b.B1850C_MTso.ne30_t233_wgx3.351`` have
+    many), otherwise at ``width`` characters.
+    """
+    lines = []
+    rest = str(name)
+    while len(rest) > width:
+        cut = max(rest.rfind(sep, 0, width) for sep in "._- ") + 1
+        if cut <= 0:
+            cut = width
+        # End if
+        lines.append(rest[:cut].rstrip())
+        rest = rest[cut:]
+    # End while
+    return "\n".join(lines + [rest])
+
+
+def _wrap_title_name(title, width=MULTI_LEGEND_WRAP):
+    """Wrap the name in the first line of a panel header (see
+    :func:`_panel_title`), after its bold "Test:" or "Baseline:"."""
+    first, *rest = title.split("\n")
+    start = first.find(":$") + 2 if first.startswith("$") else 0
+    first = first[:start] + _wrap_name(first[start:], width)
+    return "\n".join([first, *rest])
+
+
 def _multi_mean_line_figure(case_data, titles, title, ptype="Zonal"):
     """Make the multi-case zonal or meridional plot of a variable without levels.
 
     A summary panel has every case (each in its own color) and the baseline
     (dashed), with each case's difference from the baseline below it in the
     same colors, and the legend of the cases to its right, so long case
-    names do not cover the lines.  Then each case has its own panel and
+    names do not cover the lines (names longer than ``MULTI_LEGEND_WRAP``
+    characters are wrapped there).  Then each case has its own panel and
     difference strip, two to a row.  ``titles`` are each row's panel
     headers (see :func:`_multi_row_titles`).
     """
@@ -3727,6 +3762,7 @@ def _multi_mean_line_figure(case_data, titles, title, ptype="Zonal"):
     )
     ax_sum.label_outer()
     handles, labels = ax_sum.get_legend_handles_labels()
+    labels = [_wrap_title_name(label) for label in labels]
     ax_legend.legend(handles, labels, loc="upper left", frameon=False, fontsize=9)
     return fig
 
