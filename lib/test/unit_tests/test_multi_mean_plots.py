@@ -306,3 +306,13 @@ def test_long_names_wrapped_in_legend(tmp_path, figs):
         len(line) <= pf.MULTI_LEGEND_WRAP
         for line in labels[1].split("$", 2)[2].split("\n")
     )
+
+
+def test_line_colors_distinct():
+    """Each test case gets its own color, none the baseline's gray."""
+    from matplotlib.colors import to_hex
+
+    cols = [to_hex(c) for c in pf._multi_line_colors(6)]
+    assert len(set(cols)) == 6
+    assert "#7f7f7f" not in cols
+    assert len(set(to_hex(c) for c in pf._multi_line_colors(12))) == 12

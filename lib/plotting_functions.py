@@ -3694,6 +3694,22 @@ def _wrap_title_name(title, width=MULTI_LEGEND_WRAP):
     return "\n".join([first, *rest])
 
 
+# tab10 without its gray (index 7), which would look like the dashed
+# baseline line: nine clearly different colors for the test cases.
+MULTI_LINE_COLORS = [plt.get_cmap("tab10")(i) for i in range(10) if i != 7]
+
+
+def _multi_line_colors(ncases):
+    """Line colors for ``ncases`` test cases, each clearly different.
+
+    Up to nine cases get the colors of :data:`MULTI_LINE_COLORS`; more cases
+    than that fall back to the twenty (paired) colors of ``tab20``.
+    """
+    if ncases <= len(MULTI_LINE_COLORS):
+        return MULTI_LINE_COLORS[:ncases]
+    return [plt.get_cmap("tab20")(i % 20) for i in range(ncases)]
+
+
 def _multi_mean_line_figure(case_data, titles, title, ptype="Zonal"):
     """Make the multi-case zonal or meridional plot of a variable without levels.
 
@@ -3710,7 +3726,7 @@ def _multi_mean_line_figure(case_data, titles, title, ptype="Zonal"):
     nsim = len(case_data)
     ncols = 2
     nrows_bottom = int(np.ceil(nsim / ncols))
-    colors = [plt.get_cmap("tab20")(i) for i in range(nsim)]
+    colors = _multi_line_colors(nsim)
     height = 4 * (1 + nrows_bottom) + 0.15
     fig = plt.figure(figsize=(17, height))
     fig.suptitle(title, fontsize=16, y=1 - 0.1 / height, va="top")
