@@ -179,10 +179,12 @@ select, input[type="search"], input[type="text"] {
 .lb button:hover, .lb a.lbbtn:hover { background: rgba(255, 255, 255, .16); }
 /* same idea: the stage is the row left between the top bar and the strip,
    and the plot scales to fit it whatever its shape */
-.lb-stage { position: relative; min-height: 0; }
+.lb-stage { position: relative; min-height: 0; overflow: hidden; }
 .lb-stage img {
   position: absolute; top: 10px; left: 52px; width: calc(100% - 104px); height: calc(100% - 20px);
   max-width: none; object-fit: contain;
+  /* zoomed with the mouse wheel: see zoomer() in adf_app.js */
+  transform-origin: 0 0; touch-action: none; user-select: none; cursor: zoom-in;
 }
 /* the page behind an open lightbox does not scroll */
 html.lb-open, html.lb-open body { overflow: hidden; }
