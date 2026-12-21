@@ -1298,6 +1298,46 @@ XOOH:
 #+++++++++++++++++
 
 CLDICE:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  # kg/kg values are ~1e-5: plot in mg/kg.  ERA5 is kg/kg too.
+  scale_factor: 1000000
+  add_offset: 0
+  new_unit: "mg/kg"
+  obs_scale_factor: 1000000
+  obs_add_offset: 0
+  global_latlon_map:
+    contour_levels_range:
+      850: [0, 6, 0.5]
+      200: [0, 20, 1]
+    diff_contour_linspace:
+      850: [-1, 1, 11]
+      200: [-3, 3, 13]
+  polar_map:
+    contour_levels_range:
+      nh:
+        850: [0, 6, 0.5]
+        200: [0, 4, 0.25]
+      sh:
+        850: [0, 1.6, 0.1]
+        200: [0, 0.5, 0.05]
+    diff_contour_linspace:
+      nh:
+        850: [-2.5, 2.5, 11]
+        200: [-1, 1, 11]
+      sh:
+        850: [-0.3, 0.3, 13]
+        200: [-0.2, 0.2, 9]
+  zonal_mean:
+    contour_levels_range: [0, 15, 1]
+    diff_contour_linspace: [-0.5, 0.5, 11]
+  meridional_mean:
+    contour_levels_range: [0, 20, 1]
+    diff_contour_linspace: [-2, 2, 9]
+  colormap: "Blues"
+  diff_colormap: "BrBG"
   pct_diff_panel: true
   category: "Clouds"
   obs_file: "CLDICE_ERA5_monthly_climo_197901-202112.nc"
@@ -1305,6 +1345,47 @@ CLDICE:
   obs_var_name: "CLDICE"
 
 CLDLIQ:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  # kg/kg values are ~1e-5: plot in mg/kg.  ERA5 is kg/kg too.
+  scale_factor: 1000000
+  add_offset: 0
+  new_unit: "mg/kg"
+  obs_scale_factor: 1000000
+  obs_add_offset: 0
+  global_latlon_map:
+    contour_levels_range:
+      850: [0, 100, 5]
+      # Almost no liquid at 200 hPa.
+      200: [0, 1, 0.1]
+    diff_contour_linspace:
+      850: [-20, 20, 11]
+      200: [-0.5, 0.5, 11]
+  polar_map:
+    contour_levels_range:
+      nh:
+        850: [0, 100, 5]
+        200: [0, 1, 0.1]
+      sh:
+        850: [0, 100, 5]
+        200: [0, 1, 0.1]
+    diff_contour_linspace:
+      nh:
+        850: [-20, 20, 11]
+        200: [-0.5, 0.5, 11]
+      sh:
+        850: [-20, 20, 11]
+        200: [-0.5, 0.5, 11]
+  zonal_mean:
+    contour_levels_range: [0, 60, 5]
+    diff_contour_linspace: [-5, 5, 11]
+  meridional_mean:
+    contour_levels_range: [0, 80, 5]
+    diff_contour_linspace: [-5, 5, 11]
+  colormap: "Blues"
+  diff_colormap: "BrBG"
   pct_diff_panel: true
   category: "Clouds"
   obs_file: "CLDLIQ_ERA5_monthly_climo_197901-202112.nc"
@@ -1638,6 +1719,14 @@ QFLX:
 #+++++++++++++++++
 
 PBLH:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  colormap: "Blues"
+  contour_levels_range: [0, 2000, 100]
+  diff_colormap: "BrBG"
+  diff_contour_linspace: [-300, 300, 13]
   category: "Surface variables"
   obs_file: "PBLH_ERA5_monthly_climo_197901-202112.nc"
   obs_name: "ERA5"
@@ -1676,6 +1765,14 @@ PS:
   obs_var_name: "PS"
 
 TREFHT:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  colormap: "RdBu_r"
+  contour_levels_range: [210, 310, 5]
+  diff_colormap: "BrBG"
+  diff_contour_linspace: [-5, 5, 11]
   category: "Surface variables"
   obs_file: "TREFHT_ERA5_monthly_climo_197901-202112.nc"
   obs_name: "ERA5"
@@ -1754,6 +1851,15 @@ Surface_Wind_Stress:
   category: "Surface variables"
 
 TAUX:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  # Signed field: levels symmetric about 0 for the full field too.
+  colormap: "RdBu_r"
+  contour_levels_linspace: [-0.3, 0.3, 13]
+  diff_colormap: "BrBG"
+  diff_contour_linspace: [-0.1, 0.1, 11]
   regrid_conservative: true
   # No new_unit: CAM already writes N/m2, so a new_unit would mark the
   # field as converted and skip the -1 (stress on the surface, not the
@@ -1771,6 +1877,15 @@ TAUX:
   obs_var_name: "TAUX"
 
 TAUY:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  # Signed field: levels symmetric about 0 for the full field too.
+  colormap: "RdBu_r"
+  contour_levels_linspace: [-0.3, 0.3, 13]
+  diff_colormap: "BrBG"
+  diff_contour_linspace: [-0.1, 0.1, 11]
   regrid_conservative: true
   # No new_unit: CAM already writes N/m2, so a new_unit would mark the
   # field as converted and skip the -1 (stress on the surface, not the
@@ -1788,6 +1903,14 @@ TAUY:
   obs_var_name: "TAUY"
 
 ICEFRAC:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  colormap: "Blues_r"
+  contour_levels_linspace: [0, 1, 11]
+  diff_colormap: "BrBG"
+  diff_contour_linspace: [-0.5, 0.5, 11]
   obs_file: "HadISST_PD_monthly_climo_199901-200812.nc"
   obs_name: "HadISST_OIv2_PD"
   obs_var_name: "ICEFRAC"
@@ -1950,10 +2073,16 @@ U850:
   category: "State"
 
 V:
-  colormap: "Blues"
-  contour_levels_range: [-10, 90, 5]
+  # Was a copy of U's [-10, 90, 5] with "Blues".  V is a signed field of
+  # about +-11 m/s (850 and 200 hPa): symmetric levels, as for TAUX.
+  colormap: "RdBu_r"
+  contour_levels_linspace: [-12, 12, 13]
   diff_colormap: "BrBG"
-  diff_contour_range: [-15, 15, 2]
+  diff_contour_linspace: [-4, 4, 9]
+  zonal_mean:
+    # The zonal mean of V is small (about +-4 m/s, most of it near the surface).
+    contour_levels_linspace: [-4, 4, 17]
+    diff_contour_linspace: [-1, 1, 11]
   scale_factor: 1
   add_offset: 0
   new_unit: "m/s"
@@ -2013,6 +2142,40 @@ V850:
   category: "State"
 
 Q:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  global_latlon_map:
+    contour_levels_range:
+      850: [0, 15, 1]
+      200: [0, 0.08, 0.005]
+    diff_contour_linspace:
+      850: [-1, 1, 11]
+      200: [-0.01, 0.01, 11]
+  polar_map:
+    contour_levels_range:
+      nh:
+        850: [0, 9, 0.5]
+        200: [0, 0.035, 0.0025]
+      sh:
+        850: [0, 5.5, 0.5]
+        200: [0, 0.014, 0.001]
+    diff_contour_linspace:
+      nh:
+        850: [-0.6, 0.6, 13]
+        200: [-0.004, 0.004, 9]
+      sh:
+        850: [-0.4, 0.4, 9]
+        200: [-0.002, 0.002, 9]
+  zonal_mean:
+    contour_levels_range: [0, 17, 1]
+    diff_contour_linspace: [-0.5, 0.5, 11]
+  meridional_mean:
+    contour_levels_range: [0, 18, 1]
+    diff_contour_linspace: [-0.6, 0.6, 13]
+  colormap: "Blues"
+  diff_colormap: "BrBG"
   pct_diff_panel: true
   scale_factor: 1000
   add_offset: 0
@@ -2070,6 +2233,15 @@ OMEGA:
   obs_var_name: "OMEGA"
 
 OMEGA500:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  # Signed field (negative = rising): symmetric levels for the full field.
+  colormap: "RdBu_r"
+  contour_levels_linspace: [-100, 100, 21]
+  diff_colormap: "BrBG"
+  diff_contour_linspace: [-30, 30, 13]
   category: "State"
   scale_factor: 864
   add_offset: 0
@@ -2184,7 +2356,8 @@ FSNT:
   pct_diff_panel: true
   regrid_conservative: true
   colormap: "Blues"
-  contour_levels_range: [120, 320, 10]
+  # Was [120, 320, 10], but net TOA shortwave runs 0 (polar night) to ~440.
+  contour_levels_range: [0, 460, 20]
   diff_colormap: "BrBG"
   diff_contour_range: [-20, 20, 2]
   scale_factor: 1
@@ -2200,6 +2373,14 @@ FSNT:
   lens2_file: "FSNT_LENS2_first50_gm_am.nc"
 
 FSNTC:
+  # Contour levels from the 2026-12 35X runs (5 cases vs 359, years 1-10):
+  # full fields cover the 1st-99th percentile of all seasons (arange, so the
+  # stop value is left out); differences are symmetric about 0 (linspace,
+  # odd count) and cover the 99th percentile of |test - baseline|.
+  colormap: "Blues"
+  contour_levels_range: [0, 460, 20]
+  diff_colormap: "BrBG"
+  diff_contour_linspace: [-40, 40, 17]
   pct_diff_panel: true
   regrid_conservative: true
   category: "TOA energy flux"
