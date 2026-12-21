@@ -112,11 +112,20 @@ def _multi_dict(ptype="LatLon"):
 
 @pytest.fixture(name="figs")
 def _figs(monkeypatch):
-    """Keep each figure the plotting function closes, to look at afterwards."""
+    """Keep each row-per-case figure the plotting function closes, to look at
+    afterwards (not the postage-stamp ones, see test_stamp_maps)."""
     kept = []
-    monkeypatch.setattr(plt, "close", kept.append)
+    close = plt.close
+
+    def keep(fig):
+        title = getattr(fig, "_suptitle", None)
+        if title is None or "Comparison" in title.get_text():
+            kept.append(fig)
+        # End if
+
+    monkeypatch.setattr(plt, "close", keep)
     yield kept
-    plt.close("all")
+    close("all")
 
 
 def test_values_beyond_levels_extend(tmp_path, figs):
@@ -212,3 +221,27 @@ def test_face_area_rmse():
     assert rmse == pytest.approx(np.sqrt((3 * 1 + 1 * 9) / 4))
     # pylint: disable-next=protected-access
     assert np.isnan(pf._face_area_rmse([np.nan], [1.0], [1.0]))
+
+
+@pytest.mark.parametrize("ptype", ["LatLon", "NHPolar", "SHPolar"])
+def test_stamp_maps(tmp_path, ptype):
+    """Every case's field and every case's difference, as postage stamps,
+    alongside the row-per-case map."""
+    pf.multi_map_plots(
+        tmp_path,
+        "T",
+        ptype,
+        CASES,
+        [["A", "B"], "Base"],
+        [[1, 1], [10, 10]],
+        [1, 10],
+        _multi_dict(ptype),
+        "State",
+        _Adf(),
+        seasons=[SEASON],
+    )
+    for diff in (False, True):
+        stamp = tmp_path / pf.multi_stamp_file_name("T", SEASON, ptype, diff)
+        assert stamp.is_file() and stamp.stat().st_size > 0
+    # End for
+    assert (tmp_path / pf.multi_plot_file_name("T", SEASON, ptype)).is_file()

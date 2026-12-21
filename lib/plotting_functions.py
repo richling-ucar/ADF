@@ -3098,7 +3098,8 @@ def multi_plot_data_needed(adfobj, var, season, ptype, names=None):
     Returns
     -------
     bool
-        ``True`` if a multi-case plot is missing and could be made.
+        ``True`` if a multi-case plot (or postage-stamp plot, see
+        :func:`multi_stamp_plots`) is missing and could be made.
     """
     if len(adfobj.data.case_names) < 2:
         return False
@@ -3106,10 +3107,19 @@ def multi_plot_data_needed(adfobj, var, season, ptype, names=None):
         return False
     # End if
     wks = Path(adfobj.main_site_paths["main_site_assets_path"])
-    return any(
-        not (wks / multi_plot_file_name(name, season, ptype)).is_file()
-        for name in (names or [var])
-    )
+    names = names or [var]
+    files = [multi_plot_file_name(name, season, ptype) for name in names]
+    # The postage-stamp plots too: of every map, and of the zonal and
+    # meridional means of variables with levels (those with a log-pressure
+    # plot), not of the line plots of the others:
+    if ptype not in ("Zonal", "Meridional") or f"{var}_logp" in names:
+        files += [
+            multi_stamp_file_name(name, season, ptype, diff)
+            for name in names
+            for diff in (False, True)
+        ]
+    # End if
+    return any(not (wks / name).is_file() for name in files)
 
 
 def _add_multi_plot_to_website(
@@ -3287,13 +3297,27 @@ def multi_map_plots(
     for lev in lev_list:
         title_var = f"{var}_{lev}hpa" if lev else var
         for season in plot_seasons:
+            case_data = _multi_case_data(multi_dict_var, case_names, season, ptype, lev)
+            # The postage-stamp plots (every case's field, and every case's
+            # difference, on one image each):
+            if case_data is not None:
+                multi_stamp_plots(
+                    adfobj,
+                    wks,
+                    title_var,
+                    ptype,
+                    season,
+                    case_data,
+                    (nicknames, case_climo_yrs, base_years),
+                    **kwargs,
+                )
+            # End if
             plot_file = _multi_plot_needed(
                 adfobj, wks, var, ptype, season, case_names, web_category, lev
             )
             if plot_file is None:
                 continue
             # End if
-            case_data = _multi_case_data(multi_dict_var, case_names, season, ptype, lev)
             if case_data is None:
                 print(
                     f"\t    Skipping multi-case {ptype} plot for {title_var}, {season}:"
@@ -3423,6 +3447,486 @@ def multi_map_plots(
             )
         # End for (seasons)
     # End for (levels)
+
+
+# --------------------------------------------------------------------------
+# CVDP-style "postage stamp" multi-case plots
+# --------------------------------------------------------------------------
+# Alongside each row-per-case multi-case plot, two more images: every test
+# case's field ("_multi_stamps") and every test case's difference from the
+# reference ("_multi_stamps_diff"), as small panels in a grid with one shared
+# colorbar, and the reference itself on top of both.  Made for the lat/lon
+# and polar maps, and the zonal and meridional means of variables with
+# vertical levels (the line plots of the others already have every case on
+# one set of axes).
+
+# Panels per row of the grid:
+STAMP_COLS = {"LatLon": 3, "Polar": 4, "Zonal": 3, "Meridional": 3}
+# Panel height / width:
+_STAMP_ASPECT = {"LatLon": 0.5, "Polar": 1.0, "Zonal": 0.5, "Meridional": 0.5}
+# Room (inches) left of each panel (its tick labels), above it (its header
+# and statistics) and below it (its tick labels and, on polar maps, the
+# statistics), and between the reference and the grid:
+_STAMP_LEFT = {"LatLon": 0.45, "Polar": 0.6, "Zonal": 0.6, "Meridional": 0.6}
+_STAMP_HEAD = {"LatLon": 0.55, "Polar": 0.15, "Zonal": 0.55, "Meridional": 0.55}
+_STAMP_FOOT = {"LatLon": 0.3, "Polar": 0.5, "Zonal": 0.45, "Meridional": 0.45}
+_STAMP_WIDTH = 16
+_STAMP_TITLE = 0.6
+_STAMP_CBAR = 0.9  # the shared colorbar along the bottom
+_STAMP_REF_GAP = 0.25
+
+
+def multi_stamp_file_name(name, season, ptype, diff=False):
+    """File name of a postage-stamp multi-case plot (see
+    :func:`multi_plot_file_name`; ``name`` includes any pressure level,
+    e.g. ``"T_850hpa"`` or ``"T_logp"``)."""
+    kind = "multi_stamps_diff" if diff else "multi_stamps"
+    return f"{name}_{season}_{ptype}_Mean_{kind}.png"
+
+
+def _stamp_kind(ptype):
+    """Layout kind of a plot type: polar maps share one."""
+    return "Polar" if ptype in ("NHPolar", "SHPolar") else ptype
+
+
+def _stamp_layout(ptype, ncases):
+    """Figure size and panel positions of a postage-stamp plot.
+
+    Returns the figure size (inches), the reference panel's and each test
+    case panel's rectangle, and the shared colorbar's rectangle, all as
+    figure fractions ``[left, bottom, width, height]``.
+    """
+    kind = _stamp_kind(ptype)
+    ncols = min(STAMP_COLS[kind], ncases)
+    nrows = int(np.ceil(ncases / ncols))
+    left, head, foot = _STAMP_LEFT[kind], _STAMP_HEAD[kind], _STAMP_FOOT[kind]
+    # (room on the right for the reference's own colorbar):
+    right = 1.0
+    pw = (_STAMP_WIDTH - right - ncols * left) / ncols
+    ph = pw * _STAMP_ASPECT[kind]
+    row = head + ph + foot
+    height = _STAMP_TITLE + row + _STAMP_REF_GAP + nrows * row + _STAMP_CBAR
+    fw, fh = _STAMP_WIDTH, height
+
+    def rect(x, top):
+        """Panel rectangle from its left edge and the top of its row (inches)."""
+        return [x / fw, (fh - top - head - ph) / fh, pw / fw, ph / fh]
+
+    # The reference, centered above the grid:
+    ref = rect((_STAMP_WIDTH - right - pw + left) / 2, _STAMP_TITLE)
+    panels = []
+    for i in range(ncases):
+        r, c = divmod(i, ncols)
+        # (a last, shorter row is centered too):
+        in_row = min(ncols, ncases - r * ncols)
+        x0 = (_STAMP_WIDTH - right - in_row * (pw + left)) / 2
+        top = _STAMP_TITLE + row + _STAMP_REF_GAP + r * row
+        panels.append(rect(x0 + left + c * (pw + left), top))
+    # End for
+    cbar = [0.25, 0.45 * _STAMP_CBAR / fh, 0.5, 0.18 / fh]
+    return (fw, fh), ref, panels, cbar
+
+
+def _same_levels(cases, key, levels_key):
+    """Whether every case's panel ``key`` has the same contour levels."""
+    first = np.asarray(cases[0][key][levels_key])
+    return all(
+        np.array_equal(np.asarray(case[key][levels_key]), first) for case in cases
+    )
+
+
+def _stamp_contours(fields, ref, diffs, **kwargs):
+    """Contour levels, colormaps and norms shared by every stamp.
+
+    From :func:`plotting_utils.prep_contour_plot` with every test case's
+    field, the reference and every difference together, so that the panels
+    share one colorbar.  ``kwargs`` are the variable's plot settings, so
+    levels set there are used as on the single-case plots.
+    """
+
+    def joined(das):
+        """All the fields' values in one array, with the first one's units."""
+        vals = np.concatenate([np.asarray(da).ravel() for da in das])
+        return xr.DataArray(vals, attrs=getattr(das[0], "attrs", {}))
+
+    return plot_utils.prep_contour_plot(
+        joined(fields + [ref]), joined([ref]), joined(diffs), **kwargs
+    )
+
+
+def _stamp_extend(das, levels):
+    """Colorbar extend for fields drawn on ``levels``: an arrow at each end
+    that any of them goes beyond."""
+    levels = np.asarray(levels)
+    if len(np.unique(levels)) < 2:
+        return "neither"
+    # End if
+    lows = [np.nanmin(np.asarray(da)) for da in das]
+    highs = [np.nanmax(np.asarray(da)) for da in das]
+    under = np.nanmin(lows) < levels.min()
+    over = np.nanmax(highs) > levels.max()
+    return {(True, True): "both", (True, False): "min", (False, True): "max"}.get(
+        (bool(under), bool(over)), "neither"
+    )
+
+
+def _field_stats(da, diff_of=None, ptype="Zonal"):
+    """Mean, max, min (and RMSE, for a difference) of a pressure section.
+
+    The mean is weighted by cos(latitude) for a zonal mean and uniform for
+    a meridional mean (and over pressure levels, as plotted).
+    """
+    vals = np.ma.masked_invalid(np.asarray(da))
+    if ptype == "Zonal" and "lat" in getattr(da, "dims", ()):
+        wgt = np.broadcast_to(np.cos(np.deg2rad(np.asarray(da["lat"]))), vals.shape)
+    else:
+        wgt = np.ones(vals.shape)
+    # End if
+    stats = {
+        "mean": float(np.ma.average(vals, weights=wgt)),
+        "max": float(vals.max()),
+        "min": float(vals.min()),
+    }
+    if diff_of is not None:
+        stats["d_rmse"] = float(np.sqrt(np.ma.average(vals**2, weights=wgt)))
+    # End if
+    return stats
+
+
+def _stamp_titles(nicknames, case_climo_yrs, base_years, ncases, diff):
+    """Headers of the reference panel and of each test case's stamp."""
+    ref = _panel_title("Baseline", nicknames[1], base_years)
+    tests = []
+    for r in range(ncases):
+        years = (case_climo_yrs[0][r], case_climo_yrs[-1][r])
+        if diff:
+            # (the baseline is named on the reference panel above):
+            title = f"{nicknames[0][r]} \u2212 Baseline\nyears: {years[0]}-{years[-1]}"
+        else:
+            title = _panel_title("Test", nicknames[0][r], years)
+        # End if
+        tests.append(title)
+    # End for
+    return ref, tests
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
+def _stamp_figure(
+    ptype, ref_panel, panels, titles, title, cp_info, diff, draw, log_p=False
+):
+    """Draw one postage-stamp figure.
+
+    ``ref_panel`` and ``panels`` are the reference's and each test case's
+    (data, statistics) as ``draw`` (a function of axes, data, levels, cmap,
+    norm, extend) plots them; ``titles`` the reference's and the panels'
+    headers; ``cp_info`` from :func:`_stamp_contours`.  On the field image
+    the reference shares the grid's colorbar; on the difference image it
+    keeps its own, to its right.
+    """
+    (fw, fh), ref_rect, rects, cbar_rect = _stamp_layout(ptype, len(panels))
+    fig = plt.figure(figsize=(fw, fh))
+    fig.suptitle(title, fontsize=16, y=1 - 0.1 / fh, va="top")
+    kind = "diff" if diff else "sim"
+    sim = (
+        cp_info["levels_sim"],
+        cp_info["cmap_sim"],
+        cp_info["norm_sim"],
+        cp_info["extend_sim"],
+    )
+    grid = (
+        cp_info[f"levels_{kind}"],
+        cp_info[f"cmap_{kind}"],
+        cp_info[f"norm_{kind}"],
+        cp_info[f"extend_{kind}"],
+    )
+    text_ptype = ptype if ptype in ("NHPolar", "SHPolar") else "LatLon"
+
+    def one(rect, data, stats, header, contours, is_diff):
+        ax = draw(fig, rect, data, *contours, log_p=log_p)
+        _multi_map_panel_text(ax, text_ptype, stats, header, diff=is_diff)
+        return ax
+
+    ref_ax = one(ref_rect, *ref_panel, titles[0], sim, False)
+    img = None
+    for rect, (data, stats), header in zip(rects, panels, titles[1]):
+        ax = one(rect, data, stats, header, grid, diff)
+        img = ax.collections[0] if ax.collections else img
+    # End for
+
+    units_key = "diff_units_label" if diff else "units_label"
+    cbar_opt = dict(cp_info["diff_colorbar_opt" if diff else "colorbar_opt"])
+    cbar_opt.pop("orientation", None)
+    if img is not None:
+        cbar = fig.colorbar(
+            img, cax=fig.add_axes(cbar_rect), orientation="horizontal", **cbar_opt
+        )
+        cbar.ax.tick_params(labelsize=10)
+        cbar.set_label(cp_info.get(units_key, ""), fontsize=10)
+    # End if
+    if diff and ref_ax.collections:
+        # The reference's own colorbar, to its right:
+        pos = ref_ax.get_position()
+        offset = 0.01 if ptype == "LatLon" else 0.015
+        ref_opt = dict(cp_info["colorbar_opt"])
+        ref_opt.pop("orientation", None)
+        cbar = fig.colorbar(
+            ref_ax.collections[0],
+            cax=fig.add_axes([pos.x1 + offset, pos.y0, 0.012, pos.height]),
+            orientation="vertical",
+            **ref_opt,
+        )
+        cbar.ax.tick_params(labelsize=_multi_font(ptype))
+        cbar.ax.set_title(
+            cp_info.get("units_label", ""),
+            fontsize=_multi_font(ptype),
+            pad=CBAR_LABELPAD,
+            loc="left",
+        )
+    # End if
+    return fig
+
+
+def _stamp_map_drawer(ptype, adfobj):
+    """The panel-drawing function of a postage-stamp map (see
+    :func:`_stamp_figure`)."""
+    if ptype == "LatLon":
+        proj = ccrs.PlateCarree(
+            central_longitude=plot_utils.get_central_longitude(adfobj)
+        )
+        proj_kw = {"transform": ccrs.PlateCarree(), "transform_first": True}
+    elif ptype == "NHPolar":
+        proj, proj_kw = ccrs.NorthPolarStereo(), {}
+    else:
+        proj, proj_kw = ccrs.SouthPolarStereo(), {}
+    # End if
+    domain = {"NHPolar": [-180, 180, 45, 90], "SHPolar": [-180, 180, -90, -45]}
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def draw(fig, rect, case, levels, cmap, norm, extend, log_p=False):
+        del log_p
+        ax = fig.add_axes(rect, projection=proj)
+        field = ma.masked_invalid(case["da"])
+        if len(np.unique(np.asarray(levels))) < 2:
+            ax.contourf(case["lons"], case["lats"], field, colors="w", **proj_kw)
+            ax.text(0.4, 0.4, EMPTY_MESSAGE, transform=ax.transAxes, bbox=props)
+        else:
+            ax.contourf(
+                case["lons"],
+                case["lats"],
+                field,
+                levels=levels,
+                cmap=cmap,
+                norm=norm,
+                extend=extend,
+                **proj_kw,
+            )
+        # End if
+        ax.coastlines()
+        if ptype == "LatLon":
+            ax.spines["geo"].set_linewidth(1.2)
+            ax.set_xticks(np.linspace(-180, 120, 6), crs=proj)
+            ax.set_yticks(np.linspace(-90, 90, 7), crs=proj)
+            ax.tick_params(labelsize=7)
+            ax.xaxis.set_major_formatter(
+                LongitudeFormatter(
+                    number_format="0.0f",
+                    degree_symbol="",
+                    dateline_direction_label=False,
+                )
+            )
+            ax.yaxis.set_major_formatter(
+                LatitudeFormatter(number_format="0.0f", degree_symbol="")
+            )
+        else:
+            theta = np.linspace(0, 2 * np.pi, 100)
+            verts = np.vstack([np.sin(theta), np.cos(theta)]).T
+            circle = mpl.path.Path(verts * 0.5 + [0.5, 0.5])
+            ax.set_boundary(circle, transform=ax.transAxes)
+            ax.set_extent(domain[ptype], ccrs.PlateCarree())
+        # End if
+        return ax
+
+    return draw
+
+
+def _stamp_lev_drawer(ptype):
+    """The panel-drawing function of a postage-stamp pressure section (see
+    :func:`_stamp_figure`)."""
+    plot_func = _multi_mean_plot_func(ptype)
+    settings = MULTI_MEAN_SETTINGS[ptype]
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def draw(fig, rect, data, levels, cmap, norm, extend, log_p=False):
+        ax = fig.add_axes(rect)
+        xs, fld = data
+        if len(np.unique(np.asarray(levels))) < 2:
+            plot_func(xs, fld, ax=ax)
+            ax.text(0.4, 0.4, EMPTY_MESSAGE, transform=ax.transAxes, bbox=props)
+        else:
+            plot_func(
+                xs, fld, ax=ax, norm=norm, cmap=cmap, levels=levels, extend=extend
+            )
+        # End if
+        ax.tick_params(labelsize=7)
+        ax.xaxis.set_major_locator(MultipleLocator(settings["xtick"]))
+        ax.set_xlabel(settings["xlabel"], fontsize=7)
+        ax.set_ylabel("PRESSURE [hPa]", fontsize=7)
+        if log_p:
+            ax.set_yscale("log")
+        # End if
+        return ax
+
+    return draw
+
+
+def _stamp_files_needed(adfobj, wks, name, ptype, season):
+    """The postage-stamp files (field, difference) still to be made."""
+    redo = adfobj.get_basic_info("redo_plot")
+    files = {}
+    for diff in (False, True):
+        path = Path(wks) / multi_stamp_file_name(name, season, ptype, diff)
+        if redo or not path.is_file():
+            files[diff] = path
+        # End if
+    # End for
+    return files
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
+def multi_stamp_plots(
+    adfobj,
+    wks,
+    name,
+    ptype,
+    season,
+    case_data,
+    headers,
+    log_p=False,
+    **kwargs,
+):
+    """Make the two postage-stamp plots of one variable, season (and level).
+
+    Parameters
+    ----------
+    adfobj : AdfDiag
+        The ADF object.
+    wks : pathlib.Path
+        Directory to save the plots in (the main website's assets).
+    name : str
+        Plot name: the variable, with any pressure level (``"T_850hpa"``) or
+        log pressure (``"T_logp"``).
+    ptype : str
+        ``"LatLon"``, ``"NHPolar"``, ``"SHPolar"``, ``"Zonal"`` or
+        ``"Meridional"``.
+    season : str
+        Season name.
+    case_data : list of dict
+        Every case's kept data, as from :func:`_multi_case_data`.
+    headers : tuple
+        The nicknames, the cases' climo years and the baseline's years (None
+        for observations), as passed to the row-per-case plots.
+    log_p : bool
+        Pressure sections only: put the pressure axis on a log scale.
+    **kwargs
+        Variable defaults: the plot settings of the pressure sections (maps
+        use the contours their single-case plots used, see below).
+
+    Returns
+    -------
+    list of pathlib.Path
+        The plots made.
+    """
+    files = _stamp_files_needed(adfobj, wks, name, ptype, season)
+    if not files:
+        return []
+    # End if
+    nicknames, case_climo_yrs, base_years = headers
+    ncases = len(case_data)
+    if ptype in ("Zonal", "Meridional"):
+        coord = MULTI_MEAN_SETTINGS[ptype]["coord"]
+        draw = _stamp_lev_drawer(ptype)
+
+        def panel(data, is_diff=False):
+            return (data[coord], data["da"]), _field_stats(
+                data["da"], diff_of=True if is_diff else None, ptype=ptype
+            )
+
+        ref = case_data[0]["o_data"]
+        cp_info = _stamp_contours(
+            [c["m_data"]["da"] for c in case_data],
+            ref["da"],
+            [c["diff_data"]["da"] for c in case_data],
+            **kwargs,
+        )
+    else:
+        draw = _stamp_map_drawer(ptype, adfobj)
+
+        def panel(data, is_diff=False):
+            del is_diff
+            return data, data
+
+        ref = case_data[0]["o_data"]
+        # The single-case maps' contours, where every case used the same
+        # (set in the variable defaults); otherwise worked out from all of
+        # them together:
+        cp_info = _stamp_contours(
+            [c["m_data"]["da"] for c in case_data],
+            ref["da"],
+            [c["diff_data"]["da"] for c in case_data],
+            **{k: v for k, v in kwargs.items() if k in ("colormap", "diff_colormap")},
+        )
+        for kind, key in (("sim", "m_data"), ("diff", "diff_data")):
+            if _same_levels(case_data, key, "levels"):
+                first = case_data[0][key]
+                cp_info[f"levels_{kind}"] = first["levels"]
+                cp_info[f"cmap_{kind}"] = first["cmap"]
+                cp_info[f"norm_{kind}"] = first["norm"]
+                opt = first["contourf_opt"]
+                cp_info[f"extend_{kind}"] = opt.get(
+                    "extend_diff" if kind == "diff" else "extend_sim",
+                    cp_info[f"extend_{kind}"],
+                )
+                cp_info["colorbar_opt" if kind == "sim" else "diff_colorbar_opt"] = (
+                    opt.get("colorbar_opt", {})
+                )
+                label = "units_label" if kind == "sim" else "diff_units_label"
+                cp_info[label] = opt.get(label, cp_info.get(label, ""))
+            # End if
+        # End for
+    # End if
+
+    # Arrows on the shared colorbars for whatever any panel goes beyond
+    # (the reference shares the fields' colorbar):
+    tests = [c["m_data"]["da"] for c in case_data]
+    cp_info["extend_sim"] = _stamp_extend(tests + [ref["da"]], cp_info["levels_sim"])
+    cp_info["extend_diff"] = _stamp_extend(
+        [c["diff_data"]["da"] for c in case_data], cp_info["levels_diff"]
+    )
+    shown = name[: -len("_logp")] if log_p and name.endswith("_logp") else name
+
+    made = []
+    for diff, path in files.items():
+        ref_title, test_titles = _stamp_titles(
+            nicknames, case_climo_yrs, base_years, ncases, diff
+        )
+        key = "diff_data" if diff else "m_data"
+        fig = _stamp_figure(
+            ptype,
+            panel(ref),
+            [panel(c[key], diff) for c in case_data],
+            (ref_title, test_titles),
+            f"All Case {'Differences' if diff else 'Fields'} for {shown}: {season}"
+            + (" (log pressure)" if log_p else ""),
+            cp_info,
+            diff,
+            draw,
+            log_p=log_p,
+        )
+        fig.savefig(path, bbox_inches="tight", dpi=200)
+        plt.close(fig)
+        made.append(path)
+    # End for
+    return made
 
 
 # Layout of the multi-case maps, which the multi-case zonal and meridional
@@ -3938,6 +4442,22 @@ def multi_mean_plots(
                 plot_files[name] = plot_file
             # End if
         # End for
+        if has_lev and case_data is not None:
+            # The postage-stamp plots, on a linear and a log pressure axis:
+            for name in (var, logp_name):
+                multi_stamp_plots(
+                    adfobj,
+                    wks,
+                    name,
+                    ptype,
+                    season,
+                    case_data,
+                    (nicknames, case_climo_yrs, base_years),
+                    log_p=name == logp_name,
+                    **kwargs,
+                )
+            # End for
+        # End if
         if not plot_files:
             continue
         # End if

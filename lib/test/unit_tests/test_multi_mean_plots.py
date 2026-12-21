@@ -92,11 +92,20 @@ def _multi_dict(ptype="Zonal"):
 
 @pytest.fixture(name="figs")
 def _figs(monkeypatch):
-    """Keep each figure the plotting function closes, to look at afterwards."""
+    """Keep each row-per-case figure the plotting function closes, to look at
+    afterwards (not the postage-stamp ones, see test_stamp_plots)."""
     kept = []
-    monkeypatch.setattr(plt, "close", kept.append)
+    close = plt.close
+
+    def keep(fig):
+        title = getattr(fig, "_suptitle", None)
+        if title is None or "Comparison" in title.get_text():
+            kept.append(fig)
+        # End if
+
+    monkeypatch.setattr(plt, "close", keep)
     yield kept
-    plt.close("all")
+    close("all")
 
 
 def _plot(tmp_path, ptype="Zonal", **vres):
@@ -130,6 +139,12 @@ def test_linear_and_log_pressure_plots(tmp_path, figs):
     assert (tmp_path / "T_logp_ANN_Zonal_Mean_multi_plot.png").is_file()
     assert [w[1] for w in adf.web] == ["T", "T_logp"]
     assert all(w[2] for w in adf.web)
+    # and the postage-stamp plots of both:
+    for name in ("T", "T_logp"):
+        for diff in (False, True):
+            assert (
+                tmp_path / pf.multi_stamp_file_name(name, SEASON, "Zonal", diff)
+            ).is_file()
     linear, log = figs
     assert {a.get_yscale() for a in _panels(linear)} == {"linear"}
     assert {a.get_yscale() for a in _panels(log)} == {"log"}
@@ -330,6 +345,13 @@ def _needs_adf(wks, case_names=("a", "b"), ref_vars=("T", "PRECT"), unstructured
     return adf
 
 
+def _touch_stamps(wks, names, ptype):
+    """Make empty postage-stamp plot files."""
+    for name in names:
+        for diff in (False, True):
+            (wks / pf.multi_stamp_file_name(name, SEASON, ptype, diff)).touch()
+
+
 @pytest.mark.parametrize("ptype", ["Zonal", "Meridional"])
 def test_existing_plot_redone_for_missing_multi_plot(tmp_path, ptype):
     """With a multi-case plot missing, a case's existing plot is made again
@@ -339,11 +361,14 @@ def test_existing_plot_redone_for_missing_multi_plot(tmp_path, ptype):
     (tmp_path / pf.multi_plot_file_name("PRECT", SEASON, ptype)).touch()
     assert not pf.multi_plot_data_needed(adf, "PRECT", SEASON, ptype)
 
-    # A variable with levels needs its log-pressure multi-case plot too:
+    # A variable with levels needs its log-pressure multi-case plot too, and
+    # the postage-stamp plots of both:
     names = ["T", "T_logp"]
     (tmp_path / pf.multi_plot_file_name("T", SEASON, ptype)).touch()
     assert pf.multi_plot_data_needed(adf, "T", SEASON, ptype, names)
     (tmp_path / pf.multi_plot_file_name("T_logp", SEASON, ptype)).touch()
+    assert pf.multi_plot_data_needed(adf, "T", SEASON, ptype, names)
+    _touch_stamps(tmp_path, names, ptype)
     assert not pf.multi_plot_data_needed(adf, "T", SEASON, ptype, names)
 
 
@@ -352,6 +377,8 @@ def test_existing_map_redone_for_missing_multi_plot(tmp_path, ptype):
     """The same for maps, one multi-case plot per pressure level."""
     adf = _needs_adf(tmp_path)
     (tmp_path / pf.multi_plot_file_name("T", SEASON, ptype, 850)).touch()
+    assert pf.multi_plot_data_needed(adf, "T", SEASON, ptype, ["T_850hpa"])
+    _touch_stamps(tmp_path, ["T_850hpa"], ptype)
     assert not pf.multi_plot_data_needed(adf, "T", SEASON, ptype, ["T_850hpa"])
     assert pf.multi_plot_data_needed(adf, "T", SEASON, ptype, ["T_200hpa"])
     # (the other hemisphere's or plot type's plot is a different one):
@@ -365,3 +392,57 @@ def test_existing_plot_kept_when_no_multi_plot_can_be_made(tmp_path):
     assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, ["a"]), *args)
     assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, ref_vars=["T"]), *args)
     assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, unstructured=True), *args)
+
+
+@pytest.mark.parametrize("ptype", ["Zonal", "Meridional"])
+def test_stamp_plots(tmp_path, ptype):
+    """Two postage-stamp images (fields, differences), on a linear and a log
+    pressure axis, every panel on the same contour levels."""
+    adf = _needs_adf(tmp_path, ["a", "b", "c"])
+    coord = pf.MULTI_MEAN_SETTINGS[ptype]["coord"]
+    case_data = []
+    dim = "lat" if ptype == "Zonal" else "lon"
+    for offset in (1.0, -2.0, 3.0):
+        # (a meridional mean is on longitudes:)
+        test, base = (_zonal(x).rename(lat=dim) for x in (offset, 0.0))
+        case_data.append(
+            {
+                "m_data": {"da": test, coord: test[dim]},
+                "o_data": {"da": base, coord: base[dim]},
+                "diff_data": {"da": test - base, coord: test[dim]},
+            }
+        )
+    # End for
+    headers = ([["a", "b", "c"], "base"], [[1, 1, 1], [10, 10, 10]], [1, 10])
+    made = pf.multi_stamp_plots(adf, tmp_path, "T", ptype, SEASON, case_data, headers)
+    made += pf.multi_stamp_plots(
+        adf, tmp_path, "T_logp", ptype, SEASON, case_data, headers, log_p=True
+    )
+    assert sorted(p.name for p in made) == sorted(
+        pf.multi_stamp_file_name(name, SEASON, ptype, diff)
+        for name in ("T", "T_logp")
+        for diff in (False, True)
+    )
+    assert all(p.stat().st_size > 0 for p in made)
+    # Made once: a second call (redo_plot off) makes nothing:
+    assert not pf.multi_stamp_plots(
+        adf, tmp_path, "T", ptype, SEASON, case_data, headers
+    )
+
+
+def test_stamp_layout():
+    """The reference sits above the grid, a short last row is centered, and
+    every panel is the same size."""
+    _, ref, panels, cbar = pf._stamp_layout(  # pylint: disable=protected-access
+        "LatLon", 5
+    )
+    assert len(panels) == 5
+    assert all(p[2:] == ref[2:] for p in panels)
+    assert all(p[1] < ref[1] for p in panels)
+    first_row = panels[:3]
+    last_row = panels[3:]
+    mid = lambda p: p[0] + p[2] / 2  # noqa: E731
+    centre = (mid(first_row[0]) + mid(first_row[-1])) / 2
+    assert abs((mid(last_row[0]) + mid(last_row[-1])) / 2 - centre) < 1e-9
+    assert abs(mid(ref) - centre) < 1e-9
+    assert cbar[1] < min(p[1] for p in panels)
