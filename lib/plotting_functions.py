@@ -3273,7 +3273,18 @@ def multi_map_plots(
 
                     # Polar coordinates are kept already projected
                     # (see make_polar_plot), lat/lon ones are not:
-                    transform = ccrs.PlateCarree() if ptype == "LatLon" else None
+                    # Lat/lon panels are projected after contouring, as on the
+                    # single-case maps (``transform_first``): projecting the
+                    # contour polygons instead can fail in cartopy/shapely
+                    # (e.g. CLDLIQ at 200 hPa, almost all in one level).
+                    if ptype == "LatLon":
+                        proj_kw = {
+                            "transform": ccrs.PlateCarree(),
+                            "transform_first": True,
+                        }
+                    else:
+                        proj_kw = {}
+                    # End if
                     if len(np.unique(np.array(case["levels"]))) < 2:
                         # e.g. a case identical to the baseline:
                         cf = ax.contourf(
@@ -3281,7 +3292,7 @@ def multi_map_plots(
                             case["lats"],
                             ma.masked_invalid(case["da"]),
                             colors="w",
-                            transform=transform,
+                            **proj_kw,
                         )
                         ax.text(
                             0.4,
@@ -3305,7 +3316,7 @@ def multi_map_plots(
                             cmap=case["cmap"],
                             norm=case["norm"],
                             extend=extend,
-                            transform=transform,
+                            **proj_kw,
                         )
                     # End if
                     ax.coastlines()
