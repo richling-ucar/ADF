@@ -1682,16 +1682,23 @@ class AdfWeb(AdfObs):
             thumb_jobs.append((asset_path, Path(paths["website_dir"]) / thumb))
             if web_data.plot_type not in run["ptypes"]:
                 run["ptypes"].append(web_data.plot_type)
-            run["plots"].append(
-                {
-                    "ptype": web_data.plot_type,
-                    "category": self._web_category(web_data, var_defaults_dict),
-                    "var": web_data.name,
-                    "season": web_data.season or "plot",
-                    "img": adf_web_app.relpath(asset_path, paths["website_dir"]),
-                    "thumb": thumb,
-                }
-            )
+            entry = {
+                "ptype": web_data.plot_type,
+                "category": self._web_category(web_data, var_defaults_dict),
+                "var": web_data.name,
+                "season": web_data.season or "plot",
+                "img": adf_web_app.relpath(asset_path, paths["website_dir"]),
+                "thumb": thumb,
+            }
+            # A multi-case plot's other views (every case's field, every
+            # case's difference), which Explorer can switch to:
+            if web_data.multi_plot_ext:
+                views = adf_web_app.stamp_views(asset_path, paths["website_dir"])
+                if views:
+                    entry["views"] = views
+                # End if
+            # End if
+            run["plots"].append(entry)
         # End for
 
         failed = adf_web_app.make_thumbnails(thumb_jobs, self.num_procs)

@@ -167,3 +167,25 @@ def test_fave_unmatched():
         [{"Zonal": ["SWCF", "XYZ"]}, {"latlon": ["U"]}, "NHPolar"]
     )
     assert adf_web_app.fave_unmatched(entries, runs) == ["Zonal: XYZ", "NHPolar"]
+
+
+def test_stamp_views(tmp_path):
+    """A multi-case plot's postage-stamp images, where made, are its other
+    views, relative to the website; other plots have none."""
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    plot = assets / "T_850hpa_ANN_LatLon_Mean_multi_plot.png"
+    plot.touch()
+    assert not adf_web_app.stamp_views(plot, tmp_path)
+    (assets / "T_850hpa_ANN_LatLon_Mean_multi_stamps.png").touch()
+    assert adf_web_app.stamp_views(plot, tmp_path) == {
+        "fields": "assets/T_850hpa_ANN_LatLon_Mean_multi_stamps.png"
+    }
+    (assets / "T_850hpa_ANN_LatLon_Mean_multi_stamps_diff.png").touch()
+    assert adf_web_app.stamp_views(plot, tmp_path) == {
+        "fields": "assets/T_850hpa_ANN_LatLon_Mean_multi_stamps.png",
+        "diffs": "assets/T_850hpa_ANN_LatLon_Mean_multi_stamps_diff.png",
+    }
+    single = assets / "T_850hpa_ANN_LatLon_Mean.png"
+    single.touch()
+    assert not adf_web_app.stamp_views(single, tmp_path)

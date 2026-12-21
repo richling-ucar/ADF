@@ -384,3 +384,39 @@ def write_app(website_dir, manifest):
 def relpath(path, start):
     """Return ``path`` relative to ``start`` with forward slashes."""
     return os.path.relpath(path, start=start).replace(os.sep, "/")
+
+
+#: Other views of a multi-case plot ("<name>_multi_plot.png", one row per
+#: test case): the postage-stamp images made next to it (see
+#: plotting_functions.multi_stamp_plots), as (view, file name ending).
+STAMP_VIEWS = (("fields", "_multi_stamps.png"), ("diffs", "_multi_stamps_diff.png"))
+_MULTI_PLOT_END = "_multi_plot.png"
+
+
+def stamp_views(asset_path, website_dir):
+    """
+    Return the postage-stamp views of a multi-case plot that exist.
+
+    Parameters
+    ----------
+    asset_path : str or pathlib.Path
+        The multi-case plot, e.g. ``assets/T_850hpa_ANN_LatLon_Mean_multi_plot.png``.
+    website_dir : str or pathlib.Path
+        The website the paths are given relative to.
+
+    Returns
+    -------
+    dict
+        ``{"fields": path, "diffs": path}`` for those of the two images that
+        were made (an empty dict for other plots).
+    """
+    asset_path = Path(asset_path)
+    if not asset_path.name.endswith(_MULTI_PLOT_END):
+        return {}
+    stem = asset_path.name[: -len(_MULTI_PLOT_END)]
+    views = {}
+    for view, ending in STAMP_VIEWS:
+        path = asset_path.with_name(stem + ending)
+        if path.is_file():
+            views[view] = relpath(path, website_dir)
+    return views
