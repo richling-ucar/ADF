@@ -240,6 +240,14 @@ def polar_map(adfobj):
             plot_locations, case_names, var, seasons, pres_levs, plot_type,
             hemi_types,
         )
+        # (unless a multi-case plot is missing, whose data come from making
+        # the single-case plots again):
+        if settled and multi_plots and any(
+            pf.multi_plot_data_needed(adfobj, var, season, hemi_type, [web_name])
+            for _, web_name, _, season, hemi_type in settled
+        ):
+            settled = None
+        # End if
         if settled and not redo_plot:
             for path, web_name, case_name, season, hemi_type in settled:
                 adfobj.add_website_data(
@@ -261,6 +269,22 @@ def polar_map(adfobj):
 
         if multi_plots:
             vres["multi_plots"] = True
+
+        def _exists(plot_name, web_name, season, hemi_type):
+            """Whether the plot exists and need not be made again: it is made
+            again (with redo_plot false) for the data of a missing multi-case
+            plot."""
+            if not plot_name.is_file():
+                return False
+            if multi_plots and (not redo_plot) and pf.multi_plot_data_needed(
+                adfobj, var, season, hemi_type, [web_name]
+            ):
+                adfobj.debug_log(
+                    f"'{plot_name}' is made again: a multi-case plot of it is missing."
+                )
+                return False
+            return True
+        # End def
 
         # Get all plot info and check existence
         plot_info = []
@@ -302,7 +326,7 @@ def polar_map(adfobj):
                                 'season': s,
                                 'hemi': hemi_type,
                                 'lev': pres,
-                                'exists': plot_name.is_file()
+                                'exists': _exists(plot_name, f"{var}_{pres}hpa", s, hemi_type),
                             }
 
                             plot_info.append(info)
@@ -321,7 +345,7 @@ def polar_map(adfobj):
                             'case_idx': case_idx,
                             'season': s,
                             'hemi': hemi_type,
-                            'exists': plot_name.is_file()
+                            'exists': _exists(plot_name, var, s, hemi_type),
                         }
                         plot_info.append(info)
                         if (redo_plot is False) and info['exists']:

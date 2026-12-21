@@ -129,7 +129,15 @@ def meridional_mean(adfobj):
                 plot_name = plot_loc / f"{var}_{s}_Meridional_Mean.{plot_type}"
 
                 # Check redo_plot. If set to True: remove old plot, if it already exists:
-                if (not redo_plot) and plot_name.is_file():
+                if (not redo_plot) and plot_name.is_file() and pf.multi_plot_data_needed(
+                    adfobj, var, s, "Meridional",
+                    [var, f"{var}_logp"] if plot_name_log.is_file() else [var],
+                ):
+                    # Made again, for the data of a missing multi-case plot:
+                    adfobj.debug_log(
+                        f"'{plot_name}' is made again: a multi-case plot of it is missing."
+                    )
+                elif (not redo_plot) and plot_name.is_file():
                     merid_skip.add(plot_name)
                     # Add already-existing plot to website (if enabled):
                     adfobj.add_website_data(

@@ -385,7 +385,8 @@ def process_seasonal_data(mdata, odata, season, weight_season=True):
     return mseason, oseason
 
 
-def plot_file_op(adfobj, plot_name, var, case_name, season, web_category, redo_plot, plot_type):
+def plot_file_op(adfobj, plot_name, var, case_name, season, web_category, redo_plot, plot_type,
+                 base_var=None):
     """Check if output plot needs to be made or remade.
     
     Parameters
@@ -414,11 +415,16 @@ def plot_file_op(adfobj, plot_name, var, case_name, season, web_category, redo_p
     plot_type : str
         the file type for the output plot
 
+    base_var : str, optional
+        the variable itself, if `var` is its name at a pressure level
+        (e.g. "T" for "T_850hpa"); default `var`
+
     Returns
     -------
     bool
         Returns True if existing file is removed or no existing file, i.e. make the plot.
-        Returns False if file exists and redo_plot is False
+        Returns False if file exists and redo_plot is False, unless a
+        multi-case plot made from its data is missing.
 
     Notes
     -----
@@ -428,6 +434,14 @@ def plot_file_op(adfobj, plot_name, var, case_name, season, web_category, redo_p
     """
     # Check redo_plot. If set to True: remove old plot, if it already exists:
     if plot_name.is_file():
+        if (not redo_plot) and pf.multi_plot_data_needed(
+            adfobj, base_var or var, season, plot_type, [var]
+        ):
+            # Made again, for the data of a missing multi-case plot:
+            adfobj.debug_log(
+                f"'{plot_name}' is made again: a multi-case plot of it is missing."
+            )
+            return True
         if redo_plot:
             plot_name.unlink()
             return True
@@ -536,7 +550,7 @@ def check_existing_plots(adfobj, var, plot_loc, plot_type, case_name,
                 doplot[plot_name] = plot_file_op(adfobj, plot_name, 
                                                f"{var}_{pres}hpa",
                                                case_name, s, web_category, 
-                                               redo_plot, "LatLon")
+                                               redo_plot, "LatLon", base_var=var)
     return doplot
 
 
@@ -561,7 +575,8 @@ def process_2d_plots(adfobj, mdata, odata, case_name, case_nickname,
     """Process and generate 2D plots."""
     for s in seasons.keys():
         plot_name = plot_loc / f"{var}_{s}_LatLon_Mean.{plot_type}"
-        if doplot[plot_name] is None:
+        # (False: the plot exists and is not made again):
+        if not doplot[plot_name]:
             continue
 
         vres["season"] = s
@@ -614,7 +629,8 @@ def process_3d_plots(adfobj, mdata, odata, case_name, case_nickname,
 
         for s in seasons.keys():
             plot_name = plot_loc / f"{var}_{pres}hpa_{s}_LatLon_Mean.{plot_type}"
-            if doplot[plot_name] is None:
+            # (False: the plot exists and is not made again):
+            if not doplot[plot_name]:
                 continue
             
             vres["season"] = s

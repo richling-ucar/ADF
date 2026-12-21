@@ -3067,6 +3067,51 @@ def multi_plot_file_name(var, season, ptype, lev=None):
     return f"{name}_{season}_{ptype}_Mean_multi_plot.png"
 
 
+def multi_plot_data_needed(adfobj, var, season, ptype, names=None):
+    """Whether a case's existing plot must be made again for a multi-case plot.
+
+    With ``redo_plot`` false, the plotting scripts skip a plot that exists,
+    and so keep none of its data for the multi-case plots.  If one of those
+    multi-case plots is missing (e.g. it was deleted, or the run that made
+    the single-case plots had one test case), the single-case plot is made
+    again to keep its data.
+
+    Only cases compared with a reference on a lat/lon grid keep data for the
+    multi-case plots; for others nothing would come of making the plot again.
+
+    Parameters
+    ----------
+    adfobj : AdfDiag
+        The ADF object.
+    var : str
+        Variable name.
+    season : str
+        Season name, e.g. ``"ANN"``.
+    ptype : str
+        Plot type, e.g. ``"LatLon"``, ``"NHPolar"``, ``"Zonal"``.
+    names : list of str, optional
+        Names of the multi-case plots made from the plot's data, as in
+        :func:`multi_plot_file_name`: e.g. ``"T_850hpa"`` for a map at a
+        pressure level, or ``["T", "T_logp"]`` for a zonal mean with levels.
+        Default ``[var]``.
+
+    Returns
+    -------
+    bool
+        ``True`` if a multi-case plot is missing and could be made.
+    """
+    if len(adfobj.data.case_names) < 2:
+        return False
+    if adfobj.unstructured_plotting or (var not in adfobj.data.ref_var_nam):
+        return False
+    # End if
+    wks = Path(adfobj.main_site_paths["main_site_assets_path"])
+    return any(
+        not (wks / multi_plot_file_name(name, season, ptype)).is_file()
+        for name in (names or [var])
+    )
+
+
 def _add_multi_plot_to_website(
     adfobj, plot_file, web_name, case_name, ptype, season, web_category
 ):

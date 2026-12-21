@@ -316,3 +316,52 @@ def test_line_colors_distinct():
     assert len(set(cols)) == 6
     assert "#7f7f7f" not in cols
     assert len(set(to_hex(c) for c in pf._multi_line_colors(12))) == 12
+
+
+def _needs_adf(wks, case_names=("a", "b"), ref_vars=("T", "PRECT"), unstructured=False):
+    """An ADF object for :func:`pf.multi_plot_data_needed`."""
+    data = type(
+        "Data", (), {"case_names": list(case_names), "ref_var_nam": list(ref_vars)}
+    )
+    adf = _Adf()
+    adf.data = data
+    adf.unstructured_plotting = unstructured
+    adf.main_site_paths = {"main_site_assets_path": str(wks)}
+    return adf
+
+
+@pytest.mark.parametrize("ptype", ["Zonal", "Meridional"])
+def test_existing_plot_redone_for_missing_multi_plot(tmp_path, ptype):
+    """With a multi-case plot missing, a case's existing plot is made again
+    (for its data), and only while it is missing."""
+    adf = _needs_adf(tmp_path)
+    assert pf.multi_plot_data_needed(adf, "PRECT", SEASON, ptype)
+    (tmp_path / pf.multi_plot_file_name("PRECT", SEASON, ptype)).touch()
+    assert not pf.multi_plot_data_needed(adf, "PRECT", SEASON, ptype)
+
+    # A variable with levels needs its log-pressure multi-case plot too:
+    names = ["T", "T_logp"]
+    (tmp_path / pf.multi_plot_file_name("T", SEASON, ptype)).touch()
+    assert pf.multi_plot_data_needed(adf, "T", SEASON, ptype, names)
+    (tmp_path / pf.multi_plot_file_name("T_logp", SEASON, ptype)).touch()
+    assert not pf.multi_plot_data_needed(adf, "T", SEASON, ptype, names)
+
+
+@pytest.mark.parametrize("ptype", ["LatLon", "NHPolar", "SHPolar"])
+def test_existing_map_redone_for_missing_multi_plot(tmp_path, ptype):
+    """The same for maps, one multi-case plot per pressure level."""
+    adf = _needs_adf(tmp_path)
+    (tmp_path / pf.multi_plot_file_name("T", SEASON, ptype, 850)).touch()
+    assert not pf.multi_plot_data_needed(adf, "T", SEASON, ptype, ["T_850hpa"])
+    assert pf.multi_plot_data_needed(adf, "T", SEASON, ptype, ["T_200hpa"])
+    # (the other hemisphere's or plot type's plot is a different one):
+    other = "LatLon" if ptype != "LatLon" else "NHPolar"
+    assert pf.multi_plot_data_needed(adf, "T", SEASON, other, ["T_850hpa"])
+
+
+def test_existing_plot_kept_when_no_multi_plot_can_be_made(tmp_path):
+    """Nothing is made again when no multi-case plot could come of it."""
+    args = ("PRECT", SEASON, "Zonal")
+    assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, ["a"]), *args)
+    assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, ref_vars=["T"]), *args)
+    assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, unstructured=True), *args)
