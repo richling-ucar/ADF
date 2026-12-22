@@ -198,6 +198,13 @@ def zonal_mean(adfobj):
             unstructured = False
         #config["unstructured_plotting"] = unstructured
         vres["unstructured_plotting"] = unstructured
+        # With 'unstructured_plotting', which cases are compared on a mesh: a
+        # lat/lon case with a lat/lon reference is compared on lat/lon, as
+        # without it (see plot_utils.on_mesh):
+        mesh_cases = {
+            case_name: unstructured and plot_utils.on_mesh(adfobj, case_name)
+            for case_name in adfobj.data.case_names
+        }
 
         vres = plot_utils.add_var_name_key_to_vres(adfobj, var, vres)
         vres["plot_type"] = __name__
@@ -218,12 +225,13 @@ def zonal_mean(adfobj):
         vres.pop("wgt_base", None)
         if not has_ref_var:
             pass
-        elif unstructured:
+        elif all(mesh_cases.values()):
             # On the mesh, each case is compared with the reference on its own
             # mesh (a lat/lon reference is put there by the regridding step;
             # see AdfData._reference_files), so it is loaded with each case.
             pass
         else:
+            # (for the cases compared on lat/lon):
             odata = adfobj.data.load_reference_regrid_da(var)
             #Check if regridded file exists, if not plot the test case(s) on their own
             if odata is None:
@@ -238,7 +246,7 @@ def zonal_mean(adfobj):
         if odata is not None:
             has_lat_ref, has_lev_ref = utils.zm_validate_dims(odata)
 
-            if (not unstructured) and (not has_lat_ref):
+            if not has_lat_ref:
                 # check if there is a lat dimension:
                 print(
                     f"\t    WARNING: Variable {var} is missing a lat dimension for '{base_name}', plotting the test case(s) only."
@@ -258,7 +266,9 @@ def zonal_mean(adfobj):
             #Set output plot location:
             plot_loc = Path(plot_locations[case_idx])
 
-            # load re-gridded model files:
+            # load re-gridded model files (on the mesh, or on lat/lon):
+            unstructured = mesh_cases[case_name]
+            vres["unstructured_plotting"] = unstructured
             if unstructured:
                 if has_ref_var:
                     odata, has_lat_ref, has_lev_ref = _mesh_reference(

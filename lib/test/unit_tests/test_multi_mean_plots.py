@@ -391,7 +391,9 @@ def test_existing_plot_kept_when_no_multi_plot_can_be_made(tmp_path):
     args = ("PRECT", SEASON, "Zonal")
     assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, ["a"]), *args)
     assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, ref_vars=["T"]), *args)
-    assert not pf.multi_plot_data_needed(_needs_adf(tmp_path, unstructured=True), *args)
+    # (a native-grid run keeps its data for the multi-case plots, so it does
+    # make the plot again; see test_multi_native_maps.py):
+    assert pf.multi_plot_data_needed(_needs_adf(tmp_path, unstructured=True), *args)
 
 
 @pytest.mark.parametrize("ptype", ["Zonal", "Meridional"])

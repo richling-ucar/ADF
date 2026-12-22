@@ -210,6 +210,68 @@ def _raster_colors(cmap, norm, contour_levs, extend="neither"):
     return mpl.colors.from_levels_and_colors(levels, colors, extend=extend)
 
 
+def _is_native(field):
+    """Whether a field kept for the multi-case plots is on a native grid."""
+    return isinstance(field, ux.UxDataArray)
+
+
+# pylint: disable-next=too-many-arguments
+def _draw_multi_field(ax, case, levels, cmap, norm, extend, proj_kw):
+    """Draw one multi-case map panel and return what its colorbar is made from.
+
+    ``case`` is a field kept for the multi-case plots (see
+    :func:`plot_map_and_save` and :func:`make_polar_plot`).  A lat/lon field
+    is contoured; a native-grid one (a :class:`uxarray.UxDataArray`, with no
+    ``lons``/``lats``) is drawn as a raster of its cells in the same colors
+    per level, as on its single-case plot, so one figure can mix the two.
+    The axes' extent must already be set for a native field.  With fewer
+    than two levels (e.g. a case identical to the baseline) the panel is
+    left white with a note.
+    """
+    contour_levs = np.unique(np.asarray(levels))
+    empty = len(contour_levs) < 2
+    if _is_native(case["da"]):
+        raster = raster_with_mapping(case["da"], ax)
+        if empty:
+            img = ax.imshow(
+                raster,
+                cmap=mpl.colors.ListedColormap(["w"]),
+                origin="lower",
+                extent=ax.get_xlim() + ax.get_ylim(),
+            )
+        else:
+            rcmap, rnorm = _raster_colors(cmap, norm, contour_levs, extend)
+            img = ax.imshow(
+                raster,
+                cmap=rcmap,
+                norm=rnorm,
+                origin="lower",
+                extent=ax.get_xlim() + ax.get_ylim(),
+            )
+        # End if
+    else:
+        field = ma.masked_invalid(case["da"])
+        if empty:
+            img = ax.contourf(case["lons"], case["lats"], field, colors="w", **proj_kw)
+        else:
+            img = ax.contourf(
+                case["lons"],
+                case["lats"],
+                field,
+                levels=levels,
+                cmap=cmap,
+                norm=norm,
+                extend=extend,
+                **proj_kw,
+            )
+        # End if
+    # End if
+    if empty:
+        ax.text(0.4, 0.4, EMPTY_MESSAGE, transform=ax.transAxes, bbox=props)
+    # End if
+    return img
+
+
 def _show_pct_panel(kwargs):
     """Return whether to draw the percent-difference panel.
 
@@ -395,7 +457,8 @@ def make_polar_plot(
     dict
         The plotted fields, kept for the multi-case plots, keyed by
         ``"<case_nickname> - test"``, ``"... - base"`` and ``"... - diff"``.
-        Empty unless ``multi_plots`` is in kwargs and the data are on a lat/lon grid.
+        Empty unless ``multi_plots`` is in kwargs.  Native-grid fields are kept
+        on the domain's cells, as :class:`uxarray.UxDataArray` with no coordinates.
 
     Notes
     -----
@@ -764,53 +827,46 @@ def make_polar_plot(
     # Close figures to avoid memory issues:
     plt.close(fig)
 
-    # Keep the plotted fields for the multi-case plots (lat/lon data only;
-    # native-grid plots are not yet supported by the multi-case plots):
+    # Keep the plotted fields for the multi-case plots: projected lat/lon
+    # coordinates, or for a native grid the fields on the domain's cells
+    # (uxarray, with no coordinates), drawn as rasters there:
     multi = {}
-    if ("multi_plots" in kwargs) and (not unstructured):
-        wgt = np.cos(np.radians(d1.lat))
+    if "multi_plots" in kwargs:
+        if unstructured:
+            fields, lons, lats, wgt = (d1, d2, dif), None, None, None
+        else:
+            fields = (d1_cyclic, d2_cyclic, dif_cyclic)
+            wgt = np.cos(np.radians(d1.lat))
+        # End if
         sim_opts = {
             "levels": cp_info["levels_sim"],
             "cmap": cp_info["cmap_sim"],
             "norm": cp_info["norm_sim"],
         }
-        # (the numbers shown on this plot's headers, so the two plots agree):
-        multi[f"{case_nickname} - test"] = {
-            "da": d1_cyclic,
-            "lons": lons,
-            "lats": lats,
-            **sim_opts,
-            "contourf_opt": cp_info,
-            "wgt": wgt,
-            "mean": means[0],
-            "max": maxs[0],
-            "min": mins[0],
-        }
-        multi[f"{case_nickname} - base"] = {
-            "da": d2_cyclic,
-            "lons": lons,
-            "lats": lats,
-            **sim_opts,
-            "contourf_opt": cp_info,
-            "wgt": wgt,
-            "mean": means[1],
-            "max": maxs[1],
-            "min": mins[1],
-        }
-        multi[f"{case_nickname} - diff"] = {
-            "da": dif_cyclic,
-            "lons": lons,
-            "lats": lats,
+        diff_opts = {
             "levels": cp_info["levels_diff"],
             "cmap": cp_info["cmap_diff"],
             "norm": cp_info["norm_diff"],
-            "contourf_opt": cp_info,
             "d_rmse": d_rmse,
-            "wgt": wgt,
-            "mean": dif_region_mean,
-            "max": dif_region_max,
-            "min": dif_region_min,
         }
+        # (the numbers shown on this plot's headers, so the two plots agree):
+        for label, fld, opts, idx in (
+            ("test", fields[0], sim_opts, 0),
+            ("base", fields[1], sim_opts, 1),
+            ("diff", fields[2], diff_opts, diff_idx),
+        ):
+            multi[f"{case_nickname} - {label}"] = {
+                "da": fld,
+                "lons": lons,
+                "lats": lats,
+                **opts,
+                "contourf_opt": cp_info,
+                "wgt": wgt,
+                "mean": means[idx],
+                "max": maxs[idx],
+                "min": mins[idx],
+            }
+        # End for
     # End if
 
     return multi
@@ -878,8 +934,9 @@ def plot_map_and_save(
     dict
         The plotted fields, kept for the multi-case plots, keyed by
         ``"<case_nickname> - test"``, ``"... - base"`` and ``"... - diff"``.
-        Empty unless ``multi_plot_dict`` is given and the map is a scalar lat/lon one
-        (the multi-case plots do not support native-grid or vector maps yet).
+        Empty unless ``multi_plot_dict`` is given and the map is a scalar one
+        (the multi-case plots do not support vector maps yet).  Native-grid
+        fields are kept as :class:`uxarray.UxDataArray` with no coordinates.
         A ``"<case_nickname> - prctdiff"`` entry is kept as well.
 
     Notes
@@ -1404,12 +1461,14 @@ def plot_map_and_save(
     # Close plots:
     plt.close()
 
-    # Keep the plotted fields for the multi-case plots (scalar lat/lon maps
-    # only; native-grid and vector maps are not yet supported by them):
+    # Keep the plotted fields for the multi-case plots (scalar maps only;
+    # vector maps are not supported by them).  Native-grid fields are kept
+    # on the test case's mesh (uxarray, with no coordinates), and drawn as
+    # rasters there.
     # The panel numbers are those shown on this plot's headers, so that the
     # two plots agree (and are not worked out twice):
     multi = {}
-    if multi_plot_dict and (not unstructured) and (not vector):
+    if multi_plot_dict and (not vector):
         panel_opts = {
             0: ("test", "levels_sim", "cmap_sim", "norm_sim"),
             1: ("base", "levels_sim", "cmap_sim", "norm_sim"),
@@ -1424,9 +1483,13 @@ def plot_map_and_save(
                 vmax, vmin = fld.max().item(), fld.min().item()
             # End if
             multi[f"{case_nickname} - {label}"] = {
-                "da": wrap_fields[i],
-                "lons": lons,
-                "lats": lats,
+                "da": (
+                    ux.UxDataArray(wrap_fields[i], uxgrid=mdlfld.uxgrid)
+                    if unstructured
+                    else wrap_fields[i]
+                ),
+                "lons": None if unstructured else lons,
+                "lats": None if unstructured else lats,
                 "levels": cp_info[lev_key],
                 "cmap": cp_info[cmap_key],
                 "norm": cp_info[norm_key],
@@ -1638,9 +1701,26 @@ def zonal_plot(lat, data, ax=None, color=None, **kwargs):
         ax = plt.gca()
     if "lev" in data.dims:
         img, ax = plot_utils.zonal_plot_preslat(ax, lat, data["lev"], data, **kwargs)
+        _pole_to_pole(ax, lat)
         return img, ax
     ax = plot_utils.zonal_plot_line(ax, lat, data, color, **kwargs)
+    _pole_to_pole(ax, lat)
     return ax
+
+
+def _pole_to_pole(ax, lat):
+    """Run a global zonal plot's latitude axis from pole to pole.
+
+    Native-grid data binned by latitude (see :func:`ux_to_lat_binned`) ends
+    at the outermost bins' centres (89 degrees for 2-degree bins), while a
+    lat/lon grid usually reaches 90, so without this their plots' axes (and
+    the -90/90 tick labels) differ.  Data not reaching 80 degrees on both
+    sides (e.g. a region) keeps its own range.
+    """
+    lats = np.asarray(lat, dtype=float)
+    if lats.size and np.nanmin(lats) <= -80 and np.nanmax(lats) >= 80:
+        ax.set_xlim(-90, 90)
+    # End if
 
 
 def meridional_plot(lon, data, ax=None, color=None, **kwargs):
@@ -3076,8 +3156,8 @@ def multi_plot_data_needed(adfobj, var, season, ptype, names=None):
     the single-case plots had one test case), the single-case plot is made
     again to keep its data.
 
-    Only cases compared with a reference on a lat/lon grid keep data for the
-    multi-case plots; for others nothing would come of making the plot again.
+    Only variables the reference has keep data for the multi-case plots;
+    for others nothing would come of making the plot again.
 
     Parameters
     ----------
@@ -3103,7 +3183,7 @@ def multi_plot_data_needed(adfobj, var, season, ptype, names=None):
     """
     if len(adfobj.data.case_names) < 2:
         return False
-    if adfobj.unstructured_plotting or (var not in adfobj.data.ref_var_nam):
+    if var not in adfobj.data.ref_var_nam:
         return False
     # End if
     wks = Path(adfobj.main_site_paths["main_site_assets_path"])
@@ -3321,8 +3401,8 @@ def multi_map_plots(
             if case_data is None:
                 print(
                     f"\t    Skipping multi-case {ptype} plot for {title_var}, {season}:"
-                    " not every case kept data for it (native-grid cases are not supported"
-                    " yet, and single-case plots that already existed keep none)."
+                    " not every case kept data for it (a case that could not be plotted"
+                    " keeps none)."
                 )
                 continue
             # End if
@@ -3354,40 +3434,30 @@ def multi_map_plots(
                     else:
                         proj_kw = {}
                     # End if
-                    if len(np.unique(np.array(case["levels"]))) < 2:
-                        # e.g. a case identical to the baseline:
-                        cf = ax.contourf(
-                            case["lons"],
-                            case["lats"],
-                            ma.masked_invalid(case["da"]),
-                            colors="w",
-                            **proj_kw,
-                        )
-                        ax.text(
-                            0.4,
-                            0.4,
-                            EMPTY_MESSAGE,
-                            transform=ax.transAxes,
-                            bbox=props,
-                        )
-                    else:
-                        # Values beyond the levels are drawn in the end
-                        # colors, with arrows on the colorbar, as on the
-                        # single-case plots (without extend they are blank):
-                        extend = case["contourf_opt"].get(
-                            "extend_diff" if c == 2 else "extend_sim", "neither"
-                        )
-                        cf = ax.contourf(
-                            case["lons"],
-                            case["lats"],
-                            ma.masked_invalid(case["da"]),
-                            levels=case["levels"],
-                            cmap=case["cmap"],
-                            norm=case["norm"],
-                            extend=extend,
-                            **proj_kw,
-                        )
+                    # A native-grid panel is rasterized onto the axes as they
+                    # are, so their extent is set first:
+                    if _is_native(case["da"]):
+                        if ptype == "LatLon":
+                            ax.set_global()
+                        else:
+                            ax.set_extent(domain, ccrs.PlateCarree())
+                        # End if
                     # End if
+                    # Values beyond the levels are drawn in the end colors,
+                    # with arrows on the colorbar, as on the single-case
+                    # plots (without extend they are blank):
+                    extend = case["contourf_opt"].get(
+                        "extend_diff" if c == 2 else "extend_sim", "neither"
+                    )
+                    cf = _draw_multi_field(
+                        ax,
+                        case,
+                        case["levels"],
+                        case["cmap"],
+                        case["norm"],
+                        extend,
+                        proj_kw,
+                    )
                     ax.coastlines()
 
                     # Map formatting
@@ -3610,6 +3680,16 @@ def _stamp_titles(nicknames, case_climo_yrs, base_years, ncases, diff):
     return ref, tests
 
 
+def _panel_mappable(ax):
+    """What a stamp panel's colorbar is made from: its contours, or its image
+    for a native-grid raster (None if it has neither)."""
+    # (images first: cartopy's coastlines are a collection too)
+    if ax.images:
+        return ax.images[0]
+    # End if
+    return ax.collections[0] if ax.collections else None
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def _stamp_figure(
     ptype, ref_panel, panels, titles, title, cp_info, diff, draw, log_p=False
@@ -3624,7 +3704,8 @@ def _stamp_figure(
     keeps its own, to its right.
     """
     (fw, fh), ref_rect, rects, cbar_rect = _stamp_layout(ptype, len(panels))
-    fig = plt.figure(figsize=(fw, fh))
+    # (at the resolution it is saved at, which native-grid rasters are drawn at):
+    fig = plt.figure(figsize=(fw, fh), dpi=200)
     fig.suptitle(title, fontsize=16, y=1 - 0.1 / fh, va="top")
     kind = "diff" if diff else "sim"
     sim = (
@@ -3650,7 +3731,7 @@ def _stamp_figure(
     img = None
     for rect, (data, stats), header in zip(rects, panels, titles[1]):
         ax = one(rect, data, stats, header, grid, diff)
-        img = ax.collections[0] if ax.collections else img
+        img = _panel_mappable(ax) or img
     # End for
 
     units_key = "diff_units_label" if diff else "units_label"
@@ -3663,14 +3744,14 @@ def _stamp_figure(
         cbar.ax.tick_params(labelsize=10)
         cbar.set_label(cp_info.get(units_key, ""), fontsize=10)
     # End if
-    if diff and ref_ax.collections:
+    if diff and _panel_mappable(ref_ax):
         # The reference's own colorbar, to its right:
         pos = ref_ax.get_position()
         offset = 0.01 if ptype == "LatLon" else 0.015
         ref_opt = dict(cp_info["colorbar_opt"])
         ref_opt.pop("orientation", None)
         cbar = fig.colorbar(
-            ref_ax.collections[0],
+            _panel_mappable(ref_ax),
             cax=fig.add_axes([pos.x1 + offset, pos.y0, 0.012, pos.height]),
             orientation="vertical",
             **ref_opt,
@@ -3705,22 +3786,16 @@ def _stamp_map_drawer(ptype, adfobj):
     def draw(fig, rect, case, levels, cmap, norm, extend, log_p=False):
         del log_p
         ax = fig.add_axes(rect, projection=proj)
-        field = ma.masked_invalid(case["da"])
-        if len(np.unique(np.asarray(levels))) < 2:
-            ax.contourf(case["lons"], case["lats"], field, colors="w", **proj_kw)
-            ax.text(0.4, 0.4, EMPTY_MESSAGE, transform=ax.transAxes, bbox=props)
-        else:
-            ax.contourf(
-                case["lons"],
-                case["lats"],
-                field,
-                levels=levels,
-                cmap=cmap,
-                norm=norm,
-                extend=extend,
-                **proj_kw,
-            )
+        # A native-grid panel is rasterized onto the axes as they are, so
+        # their extent is set first:
+        if _is_native(case["da"]):
+            if ptype == "LatLon":
+                ax.set_global()
+            else:
+                ax.set_extent(domain[ptype], ccrs.PlateCarree())
+            # End if
         # End if
+        _draw_multi_field(ax, case, levels, cmap, norm, extend, proj_kw)
         ax.coastlines()
         if ptype == "LatLon":
             ax.spines["geo"].set_linewidth(1.2)
@@ -3998,7 +4073,8 @@ def _multi_fig_height(ptype, nrows):
 def _multi_figure(ptype, nrows, title):
     """A multi-case figure with its title, and the grid for its panels."""
     height, grid_kw = _multi_layout(ptype, nrows)
-    fig = plt.figure(figsize=(MULTI_FIG_WIDTH, height))
+    # (at the resolution it is saved at, which native-grid rasters are drawn at):
+    fig = plt.figure(figsize=(MULTI_FIG_WIDTH, height), dpi=300)
     grid = gridspec.GridSpec(figure=fig, **grid_kw)
     fig.suptitle(title, fontsize=16, y=1 - 0.1 / height, va="top")
     return fig, grid
@@ -4464,8 +4540,8 @@ def multi_mean_plots(
         if case_data is None:
             print(
                 f"\t    Skipping multi-case {ptype} plot for {var}, {season}:"
-                " not every case kept data for it (native-grid cases are not supported"
-                " yet, and single-case plots that already existed keep none)."
+                " not every case kept data for it (a case that could not be plotted"
+                " keeps none)."
             )
             continue
         # End if

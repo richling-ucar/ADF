@@ -124,6 +124,35 @@ def load_dataset(fils):
 #######
 
 
+def on_mesh(adfobj, case_name):
+    """Whether a test case is compared with its reference on a native mesh.
+
+    With 'unstructured_plotting', a native-grid case is compared on its own
+    mesh (a lat/lon reference is put onto it by the regridding step), and a
+    lat/lon case with a native-grid reference on the reference's mesh.  A
+    lat/lon case with a lat/lon reference is compared on lat/lon, as without
+    'unstructured_plotting', so one run can hold native and lat/lon cases.
+
+    Parameters
+    ----------
+    adfobj : AdfDiag
+        The ADF object.
+    case_name : str
+        A test case's name.
+
+    Returns
+    -------
+    bool
+        True when the case and its reference are compared on a mesh.
+    """
+    if not getattr(adfobj, "unstructured_plotting", False):
+        return False
+    # End if
+    native = getattr(adfobj, "native_grid", {}) or {}
+    ref = getattr(adfobj.data, "ref_case_label", None)
+    return bool(native.get(case_name, False) or native.get(ref, False))
+
+
 def first_complete_plot_set(layouts):
     """
     Return the first set of plots whose files all exist.

@@ -370,14 +370,26 @@ def polar_map(adfobj):
             kwargs["mesh_file"] = adfobj.mesh_files["baseline_mesh_file"]
             unstruct_base = True
 
-        if unstruct_plotting:
+        # With 'unstructured_plotting', which cases are compared on a mesh: a
+        # lat/lon case with a lat/lon reference is compared on lat/lon, as
+        # without it (see plot_utils.on_mesh):
+        mesh_cases = {
+            name: bool(unstruct_plotting) and plot_utils.on_mesh(adfobj, name)
+            for name in case_names
+        }
+        # (the loader settings for the cases compared on lat/lon):
+        latlon_kwargs = {
+            k: v for k, v in kwargs.items()
+            if k not in ("unstructured_plotting", "mesh_file")
+        }
+        if all(mesh_cases.values()):
             # On the mesh, each case is compared with the reference on its own
             # mesh (a lat/lon reference is put there by the regridding step;
             # see AdfData._reference_files), so it is loaded with the case:
             ref_by_case = {}
         else:
-            odataset = adfobj.data.load_reference_regrid_dataset(var, **kwargs)
-            odata = adfobj.data.load_reference_regrid_da(var, **kwargs)
+            odataset = adfobj.data.load_reference_regrid_dataset(var, **latlon_kwargs)
+            odata = adfobj.data.load_reference_regrid_da(var, **latlon_kwargs)
             if odataset is None or odata is None:
                 print(f"\t    WARNING: No reference data found for {var}")
                 continue
@@ -402,14 +414,18 @@ def polar_map(adfobj):
             vres['hemi'] = plot['hemi']
             plot_loc = Path(plot_locations[case_idx])
 
-            if unstruct_plotting:
-                vres["mesh_file"] = info["mesh_file"]
+            if mesh_cases[case_name]:
+                # This plot's case's mesh (the list above gives it to only the
+                # last pressure level of a variable with levels):
+                vres["mesh_file"] = adfobj.mesh_files["test_mesh_file"][case_idx]
 
             # Ensure plot directory exists
             plot_loc.mkdir(parents=True, exist_ok=True)
 
             # Load and validate model data (units transformation included in load_regrid_da)
-            if unstruct_plotting:
+            case_mesh = mesh_cases[case_name]
+            unstructured = case_mesh
+            if case_mesh:
                 if case_name not in ref_by_case:
                     rkw = dict(kwargs, test_case=case_name,
                                mesh_file=adfobj.mesh_files["baseline_mesh_file"])
@@ -446,10 +462,10 @@ def polar_map(adfobj):
                     # regridding step put the reference onto the case's grid:
                     if case_name not in ref_by_case:
                         ref_by_case[case_name] = adfobj.data.load_reference_regrid_da(
-                            var, test_case=case_name, **kwargs)
+                            var, test_case=case_name, **latlon_kwargs)
                     if ref_by_case[case_name] is not None:
                         odata = ref_by_case[case_name]
-                mdata = adfobj.data.load_regrid_da(case_name, var, **kwargs)
+                mdata = adfobj.data.load_regrid_da(case_name, var, **latlon_kwargs)
                 """#Skip this variable/case if the regridded climo file doesn't exist:
                 if mdata is None:
                     dmsg = f"\t    WARNING: No regridded test file for {case_name} for variable `{var}`, polar lat/lon mean plotting skipped."
@@ -465,7 +481,7 @@ def polar_map(adfobj):
                         print(f"\t    WARNING: skipping polar map for {var} as it has more than lev dimension, but no pressure levels were provided")
                         continue"""
 
-            if unstruct_plotting:
+            if case_mesh:
                 has_dims = {}
                 if len(wgt.n_face) == len(wgt_base.n_face):
                     vres["wgt"] = wgt

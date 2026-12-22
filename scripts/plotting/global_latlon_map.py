@@ -176,15 +176,34 @@ def process_variable(adfobj, var, seasons, pres_levs, plot_type, redo_plot, unst
     if unstruct_plotting:
         # On the mesh, each case is compared with the reference on its own
         # mesh (a lat/lon reference is put there by the regridding step; see
-        # AdfData._reference_files), so it is loaded with each case:
+        # AdfData._reference_files), so it is loaded with each case.  A
+        # lat/lon case with a lat/lon reference is compared on lat/lon, as
+        # without 'unstructured_plotting' (see plot_utils.on_mesh):
+        has_dims = None
         for case_idx, case_name in enumerate(adfobj.data.case_names):
-            odata, cvres = load_reference_data(adfobj, var, dict(vres), test_case=case_name)
+            if plot_utils.on_mesh(adfobj, case_name):
+                odata, cvres = load_reference_data(
+                    adfobj, var, dict(vres), test_case=case_name
+                )
+            else:
+                ref_case = (
+                    case_name
+                    if adfobj.data.get_ref_on_case_grid_file(case_name, var)
+                    else None
+                )
+                odata, cvres = load_reference_data(
+                    adfobj, var, dict(vres, unstructured_plotting=False),
+                    test_case=ref_case,
+                )
             if odata is None:
                 continue
-            process_case(adfobj, case_name, case_idx, var, odata,
+            case_dims = process_case(adfobj, case_name, case_idx, var, odata,
                         seasons, pres_levs, plot_type, redo_plot,
                         cvres, web_category, multi_dict)
-        return None
+            # (the multi-case plots need to know whether it has levels):
+            if case_dims:
+                has_dims = case_dims
+        return has_dims
 
     # Load reference data
     #odata = load_reference_data(adfobj, var)
