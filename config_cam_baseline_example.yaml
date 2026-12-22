@@ -81,7 +81,8 @@ diag_basic_info:
     #             link to each plot type), with an Explorer of the plots by plot
     #             type and variable category (and a "Top plots" tab, see
     #             "fave_plots" below), a full-screen viewer, side-by-side/swipe/blink
-    #             comparison, and a mosaic for collecting plots to download.
+    #             comparison of two test cases (multi-case runs), and a mosaic for
+    #             collecting plots to download.
     #             It also writes a "thumbs/" folder of small JPEG copies of the plots
     #             (made with Pillow, using "num_procs" processes).
     #             An older run's classic website can be turned into the modern one

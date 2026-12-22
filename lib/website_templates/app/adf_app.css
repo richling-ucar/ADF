@@ -313,7 +313,6 @@ table.data .pos { color: var(--pos); } table.data .neg { color: var(--neg); }
 .mx tbody tr:not(.cat):hover th { color: var(--accent); }
 
 /* ---------- compare ---------- */
-.presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .pane { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pane .sel { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
