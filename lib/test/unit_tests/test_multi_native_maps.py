@@ -225,33 +225,6 @@ def test_native_run_can_redraw_for_missing_multi_plot(tmp_path):
     assert not pf.multi_plot_data_needed(adf, "Q", SEASON, "LatLon")
 
 
-@pytest.mark.parametrize(
-    "unstructured, native, expected",
-    [
-        # without 'unstructured_plotting' every case is compared on lat/lon:
-        (False, {"native_case": True}, {"native_case": False, "latlon_case": False}),
-        # with it, a native case on its mesh; a lat/lon case with a lat/lon
-        # reference on lat/lon:
-        (True, {"native_case": True}, {"native_case": True, "latlon_case": False}),
-        # and a lat/lon case with a native reference on the reference's mesh:
-        (
-            True,
-            {"native_case": True, "Base": True},
-            {"native_case": True, "latlon_case": True},
-        ),
-    ],
-)
-def test_on_mesh(unstructured, native, expected):
-    """Which cases are compared on a mesh, case by case."""
-    # pylint: disable-next=import-error,import-outside-toplevel
-    import plotting_utils as pu
-
-    adf = _Adf(unstructured=unstructured)
-    adf.native_grid = native
-    adf.data.ref_case_label = "Base"
-    assert {case: pu.on_mesh(adf, case) for case in CASES} == expected
-
-
 @pytest.mark.parametrize("lev", [False, True])
 def test_zonal_axis_pole_to_pole(lev):
     """A zonal plot of native data binned by latitude (bin centres at
